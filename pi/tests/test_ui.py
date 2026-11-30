@@ -48,6 +48,7 @@ def test_screens_with_the_remote(tmp_path):
                            env={**env, "STREAMINC_HOME": str(home), "STREAMINC_MPV_AO": "null", "QT_QPA_PLATFORM": "xcb",
                                 "STREAMINC_MPV": os.environ.get("STREAMINC_MPV") or (f"{sys.executable} {os.path.join(HERE, 'mpv_shim.py')}" if not shutil.which("mpv") else "")}, capture_output=True, text=True, timeout=240)
         text = r.stdout
+        open(os.path.join(str(out), "driver.log"), "w").write(r.stdout + "\n----- stderr\n" + r.stderr)
         report = json.loads(text[text.index("{\n"):text.rindex("}") + 1])
         bad = [c for c in report["checks"] if not c["ok"]]
         assert not bad, bad

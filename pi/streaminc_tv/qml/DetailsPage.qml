@@ -45,6 +45,73 @@ FocusScope {
     Component.onCompleted: load()
     StackView.onActivated: { app.refreshWatch(); if (d && kind === "movie") app.get("/api/movie/" + tmdbId, function (m) { d = m; status = m.status }, function () {}) }
 
+    // ---------------------------------------------------------------- rows below Cast & crew (as in the TV app)
+    property var rows: []            // [{title, items, wide, trailers}]
+    property var reviewList: []
+    property string rowsFor: ""
+    readonly property string tmdbKind: kind === "movie" ? "movie" : "tv"
+    function people() {
+        var m = meta; if (!m) return []
+        var lead = (m.crew || []).filter(function (c) { return c.role === "Director" || c.role === "Creator" })
+        var seen = {}, out = []
+        lead.concat(m.cast || []).concat(m.crew || []).forEach(function (c) { if (out.length < 30 && !seen[c.id + c.role]) { seen[c.id + c.role] = 1; out.push(c) } })
+        return out
+    }
+    function facts() {
+        var m = meta || {}, d0 = d || {}
+        return [["Released", m.releaseDate || ""], ["Studio", (m.studios || []).join(", ") || d0.studio || ""], ["Network", d0.network || ""],
+                ["Collection", m.collection || ""], ["Status", m.status || ""], ["Next episode", m.nextEpisode || ""],
+                ["Ratings", (m.ratings || []).map(function (r) { return r.label + " " + r.display }).join("   ")],
+                ["IMDb", m.imdbId || d0.imdbId || ""]].filter(function (f) { return f[1] !== "" })
+    }
+    function setRow(slot, title, items, extra) {
+        var list = (items || []).filter(function (it) { return it && it.tmdbId !== page.tmdbIdNow() })
+        if (!list.length) return
+        var r = rows.slice()
+        r.push(Object.assign({ slot: slot, title: title, items: list }, extra || {}))
+        r.sort(function (a, b) { return a.slot - b.slot })
+        rows = r
+    }
+    function tmdbIdNow() { return tmdbId || (d && d.tmdbId) || 0 }
+    function loadRows() {
+        var id = tmdbIdNow(), m = meta
+        if (!id || !m || rowsFor === kind + id) return
+        rowsFor = kind + id; rows = []; reviewList = []
+        var tr = (m.trailers || []).map(function (t) { return { key: t.key, title: t.name || "Trailer", fanart: t.thumb || ("https://img.youtube.com/vi/" + t.key + "/hqdefault.jpg"), tmdbId: -1 } })
+        if (tr.length) setRow(0, "Trailers & extras  ·  YouTube", tr, { wide: true, trailers: true })
+        app.get("/api/similar/" + tmdbKind + "/" + id, function (r) { setRow(1, "More like this", r.items) }, function () {})
+        // the director's / creator's and the main actors' other work, merged so every name shows early
+        var crewLead = (m.crew || []).filter(function (c) { return c.role === "Director" || c.role === "Creator" })[0]
+        var who = (crewLead ? [crewLead] : []).concat((m.cast || []).slice(0, 3))
+        var lists = [], left = who.length
+        who.forEach(function (p, i) {
+            app.get("/api/person/" + p.id, function (r) {
+                lists[i] = r.knownFor || []
+                if (p === crewLead) setRow(5, "More from " + p.name, lists[i].slice(0, 20))
+                if (m.cast && m.cast[0] && p.id === m.cast[0].id) setRow(4, "More with " + p.name, lists[i].slice(0, 20))
+                if (--left === 0) {
+                    var seen = {}, merged = [], max = Math.max.apply(null, lists.map(function (l) { return (l || []).length }))
+                    for (var k = 0; k < max; k++) lists.forEach(function (l) { var x = (l || [])[k]; if (x && !seen[x.type + x.tmdbId]) { seen[x.type + x.tmdbId] = 1; merged.push(x) } })
+                    setRow(2, "More from this cast & crew", merged.slice(0, 30))
+                }
+            }, function () { --left })
+        })
+        var c = (m.companies || [])[0]
+        if (c) app.get("/api/more/company/" + tmdbKind + "/" + c.id + (c.network ? "?network=true" : ""), function (r) { setRow(3, "More from " + (c.name || "this studio"), r.items) }, function () {})
+        app.get("/api/reviews/" + tmdbKind + "/" + id, function (r) { page.reviewList = r.reviews || [] }, function () {})
+    }
+    onMetaChanged: loadRows()
+    // ↑/↓ between Cast & crew (-1), the rows (0…) and Reviews (rows.length)
+    function stepRows(from, dir) {
+        var n = rows.length, i = from + dir
+        if (i === -1 && dir > 0 && !cast.visible) i = 0
+        if (i < -1) return
+        if (i === -1 && dir > 0) { cast.forceActiveFocus(); return }
+        if (i < 0) { if (cast.visible) cast.forceActiveFocus(); else buttons.focusFirst(); return }
+        if (i < n) { moreRows.itemAt(i).forceActiveFocus(); return }
+        if (i === n && reviews.visible) { reviews.forceActiveFocus(); return }
+    }
+
     function seasonEpisodes() {
         if (!d || !d.seasons) return []
         for (var i = 0; i < d.seasons.length; i++) if (d.seasons[i].seasonNumber === season) return d.seasons[i].episodes || []
@@ -167,7 +234,7 @@ FocusScope {
                     visible: page.kind === "movie" && page.status && !page.status.playable && page.status.state === "none" && !app.canDownload
                     text: "Not on the server"; color: Theme.muted; font.pixelSize: 28; anchors.verticalCenter: parent.verticalCenter
                 }
-                Keys.onDownPressed: (e) => { if (seasonsRow.visible) seasonsRow.forceActiveFocus(); else if (cast.visible) cast.forceActiveFocus(); e.accepted = true }
+                Keys.onDownPressed: (e) => { if (seasonsRow.visible) seasonsRow.forceActiveFocus(); else page.stepRows(-2, 1); e.accepted = true }
                 onActiveFocusChanged: if (activeFocus) scroller.contentY = 0
             }
 
@@ -187,7 +254,7 @@ FocusScope {
                 onCurrentIndexChanged: if (activeFocus && model[currentIndex]) page.season = model[currentIndex].seasonNumber
                 onActiveFocusChanged: if (activeFocus) { scroller.show(seasonsRow); for (var i = 0; i < model.length; i++) if (model[i].seasonNumber === page.season) currentIndex = i }
                 Keys.onUpPressed: buttons.focusFirst()
-                Keys.onDownPressed: if (episodes.count) episodes.forceActiveFocus(); else if (cast.visible) cast.forceActiveFocus()
+                Keys.onDownPressed: if (episodes.count) episodes.forceActiveFocus(); else page.stepRows(-2, 1)
             }
             ListView {
                 id: episodes
@@ -227,32 +294,95 @@ FocusScope {
                     else if ((Theme.isMenu(e.key) || e.key === Qt.Key_Right) && currentIndex >= 0) { e.accepted = page.episodeMore(model[currentIndex]) }
                 }
                 Keys.onUpPressed: (e) => { if (currentIndex > 0) currentIndex--; else seasonsRow.forceActiveFocus() }
-                Keys.onDownPressed: (e) => { if (currentIndex < count - 1) currentIndex++; else if (cast.visible) cast.forceActiveFocus() }
+                Keys.onDownPressed: (e) => { if (currentIndex < count - 1) currentIndex++; else page.stepRows(-2, 1) }
                 onActiveFocusChanged: if (activeFocus) scroller.show(episodes)
             }
 
-            Text { visible: cast.visible; text: "Cast & crew"; color: Theme.textBody; font.pixelSize: 32; font.weight: Font.DemiBold }
+            Text { visible: cast.visible; text: "Cast & crew"; color: cast.activeFocus ? Theme.textHi : Theme.textBody; font.pixelSize: 32; font.weight: Font.DemiBold }
             ListView {
                 id: cast
                 visible: count > 0
-                width: parent.width; height: 300
-                orientation: ListView.Horizontal; spacing: 24
-                model: page.meta ? (page.meta.cast || []).slice(0, 20).concat((page.meta.crew || []).slice(0, 6)) : []
+                width: 1920 - 2 * Theme.edge; height: 420
+                orientation: ListView.Horizontal; spacing: 30
+                model: page.people()
+                highlightMoveDuration: 150
+                preferredHighlightBegin: 0; preferredHighlightEnd: width - 260; highlightRangeMode: ListView.ApplyRange
                 delegate: Column {
                     property bool on: ListView.isCurrentItem && cast.activeFocus
-                    width: 170; spacing: 8
+                    width: 220; spacing: 10
                     Rectangle {
-                        width: 170; height: 200; radius: 14; color: Theme.navy800; clip: true
-                        border.width: parent.on ? 4 : 0; border.color: Theme.textHi
-                        Text { anchors.centerIn: parent; text: (modelData.name || "?").charAt(0); color: Theme.muted; font.pixelSize: 64 }
-                        Image { anchors.fill: parent; anchors.margins: parent.border.width; fillMode: Image.PreserveAspectCrop; asynchronous: true; source: modelData.photo ? api.asset(modelData.photo) : ""; sourceSize.width: 200 }
+                        width: 220; height: 300; radius: 16; color: Theme.navy800; clip: true
+                        border.width: parent.on ? 5 : 0; border.color: Theme.textHi
+                        scale: parent.on ? 1.05 : 1
+                        Behavior on scale { NumberAnimation { duration: 120 } }
+                        Text { anchors.centerIn: parent; text: (modelData.name || "?").split(" ").map(function (w) { return w.charAt(0) }).slice(0, 2).join(""); color: Theme.muted; font.pixelSize: 72 }
+                        Image { anchors.fill: parent; anchors.margins: parent.border.width; fillMode: Image.PreserveAspectCrop; asynchronous: true; source: modelData.photo ? api.asset(modelData.photo) : ""; sourceSize.width: 260 }
                     }
-                    Text { width: 170; text: modelData.name || ""; color: parent.on ? Theme.textHi : Theme.textBody; font.pixelSize: 22; elide: Text.ElideRight }
-                    Text { width: 170; text: modelData.role || ""; color: Theme.muted; font.pixelSize: 19; elide: Text.ElideRight }
+                    Text { width: 220; text: modelData.name || ""; color: parent.on ? Theme.textHi : Theme.textBody; font.pixelSize: 26; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                    Text { width: 220; text: modelData.role || ""; color: Theme.muted; font.pixelSize: 22; elide: Text.ElideRight }
                 }
                 Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("PersonPage.qml", { personId: model[currentIndex].id }); e.accepted = true } }
                 Keys.onUpPressed: { if (episodes.visible) episodes.forceActiveFocus(); else if (seasonsRow.visible) seasonsRow.forceActiveFocus(); else buttons.focusFirst() }
+                Keys.onDownPressed: page.stepRows(-1, 1)
                 onActiveFocusChanged: if (activeFocus) scroller.show(cast)
+            }
+            // Trailers & extras, More like this, More from this cast & crew, the studio, the lead actor, the director
+            Repeater {
+                id: moreRows
+                model: page.rows
+                delegate: MediaRow {
+                    id: mr
+                    width: 1920 - Theme.edge
+                    x: -Theme.edge
+                    title: modelData.title; items: modelData.items; wide: !!modelData.wide
+                    captionOf: modelData.trailers ? function (it) { return it.title } : function (it) { return [it.year || "", it.role || ""].filter(function (x) { return x !== "" }).join(" · ") }
+                    onActivated: (item) => {
+                        if (modelData.trailers) app.push("TrailerPage.qml", { youtubeKey: item.key, title: item.title })
+                        else app.openItem(item)
+                    }
+                    Keys.onUpPressed: page.stepRows(index, -1)
+                    Keys.onDownPressed: page.stepRows(index, 1)
+                    onActiveFocusChanged: if (activeFocus) scroller.show(mr)
+                }
+            }
+            // Reviews (TMDB) and the details
+            Text { visible: reviews.visible; text: "Reviews"; color: reviews.activeFocus ? Theme.textHi : Theme.textBody; font.pixelSize: 32; font.weight: Font.DemiBold }
+            ListView {
+                id: reviews
+                visible: count > 0
+                width: 1920 - 2 * Theme.edge; height: 250
+                orientation: ListView.Horizontal; spacing: 24
+                model: page.reviewList
+                highlightMoveDuration: 150
+                delegate: Rectangle {
+                    property bool on: ListView.isCurrentItem && reviews.activeFocus
+                    width: 640; height: 230; radius: 16; color: on ? Theme.navy700 : Theme.navy850
+                    border.width: on ? 4 : 0; border.color: Theme.textHi
+                    Column {
+                        x: 24; y: 18; width: parent.width - 48; spacing: 8
+                        Text { width: parent.width; elide: Text.ElideRight; color: Theme.textHi; font.pixelSize: 26; font.weight: Font.DemiBold
+                               text: modelData.author + (modelData.rating ? "   ★ " + Math.round(modelData.rating) + "/10" : "") }
+                        Text { width: parent.width; wrapMode: Text.Wrap; maximumLineCount: 4; elide: Text.ElideRight; color: Theme.textBody; font.pixelSize: 22
+                               text: modelData.content }
+                    }
+                }
+                Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("ReviewPage.qml", { review: model[currentIndex], title: page.d ? page.d.title : "" }); e.accepted = true } }
+                Keys.onUpPressed: page.stepRows(page.rows.length, -1)
+                onActiveFocusChanged: if (activeFocus) scroller.show(detailsPanel)
+            }
+            Column {
+                id: detailsPanel
+                visible: page.facts().length > 0
+                spacing: 8
+                Text { text: "Details"; color: Theme.textBody; font.pixelSize: 32; font.weight: Font.DemiBold }
+                Repeater {
+                    model: page.facts()
+                    Row {
+                        spacing: 20
+                        Text { width: 240; text: modelData[0]; color: Theme.muted; font.pixelSize: 24 }
+                        Text { width: 1200; text: modelData[1]; color: Theme.textBody; font.pixelSize: 24; wrapMode: Text.Wrap }
+                    }
+                }
             }
         }
     }

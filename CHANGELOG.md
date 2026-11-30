@@ -9,6 +9,22 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.45.0 (2026-11-30): Music, What to watch, trailers and the rows after Cast & crew (Pi)
+
+- **Music on the Pi**, like the other apps: your library (Shuffle all, Search, Artists, albums, your playlists),
+  **Now playing** with synced lyrics (⏮ ⏯ ⏭ −15 +30 Stop), plays counted on the music server. With aurral also
+  **Discover** (Made for you and playlists with **Get playlist**, recent & upcoming releases (OK = get), artist news,
+  recommended, trending and genre artists, what you requested) and **Get new music** (find any artist or album, get
+  it, follow artists for new releases). Music plays while you browse; a movie or Live TV replaces it.
+- **What to watch** in the top bar: everything, not only your server; movies or series, sorted, with genre / year /
+  rating / streaming-service filters.
+- **On a title's page**: a bigger **Cast & crew** (director / creator first), then **Trailers & extras**,
+  **More like this**, **More from this cast & crew**, **More from** the studio, **More with** the lead actor,
+  **More from** the director / creator, **Reviews** (OK reads the whole review) and the details.
+- **Trailers** play on the box from YouTube **without an account**: mpv plays them through yt-dlp, which streaminc
+  keeps up to date by itself (weekly, from yt-dlp's releases; Debian's yt-dlp is the fallback).
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.44.2 (2026-11-30): → instead of Menu on episodes (Samsung keeps Menu for its e-Manual) (Pi)
 
 - **Pi**: on a Samsung TV the remote's Menu button opens the TV's e-Manual and never reaches streaminc, so

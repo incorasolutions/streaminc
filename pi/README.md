@@ -28,6 +28,15 @@ of it while a video plays (the way Pi media players play video).
 - **Updates** come from your bridge (Settings → Update), installed by apt: update the bridge with the newest
   `streaminc-source.zip` (or let it fetch apps from GitHub Releases), and the box offers the new version.
 - Subtitle background (Dark box, Black box…) and size: the player's ⚙ menu.
+- **Music** (when the bridge has the Music add-on): your library (Shuffle all, Search, Artists, albums, playlists),
+  Now playing with synced lyrics, and with aurral **Discover** (Made for you, playlists, new releases, artist news,
+  recommended / trending artists) and **Get new music** (find any artist or album, get it, follow artists).
+  Music plays while you browse; a movie or Live TV replaces it.
+- **What to watch**: everything, not only your server; movies or series, sorted, with genre / year / rating /
+  streaming-service filters.
+- On a title: a bigger **Cast & crew**, then **Trailers & extras** (YouTube, no account: played by mpv through
+  yt-dlp, which streaminc keeps up to date), **More like this**, **More from this cast & crew**, the studio, the lead
+  actor and the director, **Reviews** and the details.
 - **Choose a release** to download (movie: the button; episode: →), this episode or the whole season.
 - **Switch profile, Restart streaminc, Restart / Turn off the box**: the button at the top right (→ past Settings,
   or Menu).

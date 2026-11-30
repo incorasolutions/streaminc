@@ -64,6 +64,8 @@ class Player(QObject):
         self._duration = 0.0
         self._tracks = "[]"
         self._playlist_pos = -1
+        self._paused = False
+        self._music = False
         self._end_reason = ""
         self._ipc_event.connect(self._on_event)
         self._req = 0
@@ -76,6 +78,8 @@ class Player(QObject):
     tracks = Property(str, lambda s: s._tracks, notify=changed)
     playlistPos = Property(int, lambda s: s._playlist_pos, notify=changed)
     running = Property(bool, lambda s: s._proc is not None and s._proc.poll() is None, notify=changed)
+    paused = Property(bool, lambda s: s._paused, notify=changed)
+    music = Property(bool, lambda s: s._music, notify=changed)        # the current run is music (no picture)
 
     # ---------------------------------------------------------------- starting
 
@@ -103,6 +107,8 @@ class Player(QObject):
         self._tracks = "[]"
         self._end_reason = ""
         self._playlist_pos = -1
+        self._paused = False
+        self._music = False
         self._gen += 1
         gen = self._gen
         full_volume()
@@ -161,6 +167,41 @@ class Player(QObject):
         self._pending_subs = []
         self._launch(args)
 
+    @Slot(str, str, str)
+    def playTrailer(self, url: str, title: str, hwdec: str):
+        """A trailer from YouTube: yt-dlp finds the video (no account); up to 1080p, H.264 first (smooth on a Pi)."""
+        from . import ytdlp
+        ipc = os.path.join(self.folder, f"mpv-{secrets.token_hex(4)}.sock")
+        args = self._common(ipc, os.path.join(HERE, "mpv", "movie.conf"), hwdec or "no")
+        args += [f"--force-media-title={title}", "--ytdl=yes",
+                 "--ytdl-format=bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/best[height<=1080][vcodec^=avc1]/best[height<=1080]/best"]
+        own = ytdlp.usable(prefs_folder())
+        if own:
+            args.append(f"--script-opts-append=ytdl_hook-ytdl_path={own}")
+        self._pending_subs = []
+        args.append(url)
+        self._launch(args)
+
+    @Slot(str, int)
+    def playMusic(self, urls_json: str, index: int):
+        """Music: the songs in one playlist, sound only (no window), so streaminc's screens stay on the TV and you
+        can keep browsing while it plays. A movie or Live TV replaces it."""
+        playlist = os.path.join(self.folder, "music.m3u")
+        with open(playlist, "w", encoding="utf-8") as f:
+            f.write("#EXTM3U\n")
+            for u in json.loads(urls_json):
+                f.write(u + "\n")
+        ipc = os.path.join(self.folder, f"mpv-{secrets.token_hex(4)}.sock")
+        args = _mpv_command() + ["--video=no", "--force-window=no", "--no-terminal", "--idle=no", "--keep-open=no",
+                                 f"--input-ipc-server={ipc}", "--input-default-bindings=no", "--osc=no",
+                                 "--cache=yes", "--volume=100", "--network-timeout=60", "--gapless-audio=weak",
+                                 "--save-position-on-quit=no", f"--playlist={playlist}",
+                                 f"--playlist-start={max(0, index)}"]
+        self._pending_subs = []
+        self._launch(args)
+        self._music = True
+        self.changed.emit()
+
     @Slot()
     def stop(self):
         proc = self._proc
@@ -206,7 +247,7 @@ class Player(QObject):
         if sock is not None:
             with self._sock_lock:
                 self._sock = sock
-            for i, prop in enumerate(("time-pos", "duration", "track-list", "playlist-pos"), start=1):
+            for i, prop in enumerate(("time-pos", "duration", "track-list", "playlist-pos", "pause"), start=1):
                 self.command(["observe_property", i, prop])
             buf = b""
             while True:
@@ -253,6 +294,8 @@ class Player(QObject):
                                            if t.get("type") in ("audio", "sub")])
             elif p == "playlist-pos" and v is not None:
                 self._playlist_pos = int(v)
+            elif p == "pause":
+                self._paused = bool(v)
             self.changed.emit()
         elif name == "file-loaded":
             subs, self._pending_subs = self._pending_subs, []

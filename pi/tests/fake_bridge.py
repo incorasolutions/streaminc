@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response
 
 app = FastAPI()
 CLIP = os.environ.get("STREAMINC_TEST_CLIP", "")
-STATE = {"watch": {"marks": {}, "progress": {}}, "auto": [], "status": {}, "profile": "main", "saved_sub": None, "grabs": []}
+STATE = {"watch": {"marks": {}, "progress": {}}, "auto": [], "status": {}, "profile": "main", "saved_sub": None, "grabs": [], "music_requests": [], "music_got": [], "music_played": []}
 COLORS = [(90, 134, 230), (230, 115, 90), (90, 192, 140), (230, 184, 90), (180, 90, 230), (90, 200, 230)]
 
 
@@ -42,7 +42,7 @@ def img(n: int):
 def health(request: Request):
     pid = request.headers.get("X-Streaminc-Profile", "")
     kids = pid == "kid"
-    return {"bridge": "test", "features": {"liveTv": True, "music": False, "requests": not kids, "audioLanguage": "ru"},
+    return {"bridge": "test", "features": {"liveTv": True, "music": True, "musicRequests": not kids, "requests": not kids, "audioLanguage": "ru"},
             "profile": {"id": pid or "main", "name": "Ana" if kids else "Main", "kids": kids}, "secure": {"running": False}}
 
 
@@ -85,7 +85,39 @@ def movie_detail(tmdb: int):
 @app.get("/api/meta/{kind}/{tmdb}")
 def meta(kind: str, tmdb: int):
     return {"tagline": "Free your mind.", "cast": [{"id": 6384, "name": "Keanu Reeves", "role": "Neo", "photo": "/img/2.png"},
-                                                    {"id": 2975, "name": "Laurence Fishburne", "role": "Morpheus", "photo": "/img/3.png"}], "crew": []}
+                                                    {"id": 2975, "name": "Laurence Fishburne", "role": "Morpheus", "photo": "/img/3.png"}],
+            "crew": [{"id": 9339, "name": "Lana Wachowski", "role": "Director"}],
+            "trailers": [{"key": "vKQi3bBA1y8", "name": "Official Trailer", "type": "Trailer"}],
+            "companies": [{"id": 79, "name": "Village Roadshow", "network": False}],
+            "releaseDate": "1999-03-31", "studios": ["Warner Bros."], "imdbId": "tt0133093"}
+
+
+@app.get("/api/similar/{kind}/{tmdb}")
+def similar(kind: str, tmdb: int):
+    return {"items": MOVIES[:3]}
+
+
+@app.get("/api/more/company/{kind}/{cid}")
+def more_company(kind: str, cid: int, network: bool = False):
+    return {"items": MOVIES[1:4]}
+
+
+@app.get("/api/reviews/{kind}/{tmdb}")
+def reviews(kind: str, tmdb: int):
+    return {"reviews": [{"id": "r1", "author": "Critic", "rating": 9, "content": "A landmark. " * 30, "date": "2020-01-01"}]}
+
+
+@app.get("/api/explore/options")
+def explore_options():
+    return {"sorts": [{"id": "popular", "name": "Popular"}, {"id": "new", "name": "New"}],
+            "genres": {"movie": [{"id": 28, "name": "Action"}], "tv": [{"id": 18, "name": "Drama"}]},
+            "services": [{"id": 8, "name": "Netflix"}], "decades": [2020, 2010], "ratings": [7, 8], "region": "RO"}
+
+
+@app.get("/api/explore")
+def explore(kind: str = "movie", sort: str = "popular", page: int = 1, genre: str = "", decade: str = "", rating: str = "", service: str = ""):
+    STATE.setdefault("explore", []).append({"kind": kind, "sort": sort, "genre": genre, "page": page})
+    return {"items": MOVIES if kind == "movie" else SERIES, "page": page, "totalPages": 1}
 
 
 @app.get("/api/series/{tvdb}")
@@ -184,6 +216,111 @@ def person(pid: int):
 @app.get("/live/stream/{item}")
 def stream(item: str, kind: str = "live"):
     return FileResponse(CLIP, media_type="video/x-matroska")
+
+
+# ---------------------------------------------------------------- music (aurral)
+SONGS = [{"id": "s1", "title": "First Song", "artist": "Band", "album": "Album One", "albumId": "a1", "track": 1, "duration": 200, "cover": "/music/cover/a1?size=300"},
+         {"id": "s2", "title": "Second Song", "artist": "Band", "album": "Album One", "albumId": "a1", "track": 2, "duration": 180, "cover": "/music/cover/a1?size=300"}]
+ALBUM = {"id": "a1", "name": "Album One", "artist": "Band", "artistId": "ar1", "year": 2024, "songCount": 2, "duration": 380, "cover": "/music/cover/a1?size=300"}
+
+
+@app.get("/api/music/home")
+def music_home():
+    return {"enabled": True, "newest": [ALBUM], "frequent": [], "recent": [], "random": [ALBUM],
+            "playlists": [{"id": "p1", "name": "Road trip", "songCount": 2, "cover": None}]}
+
+
+@app.get("/api/music/album/{aid}")
+def music_album(aid: str):
+    return {**ALBUM, "songs": SONGS}
+
+
+@app.get("/api/music/playlist/{pid}")
+def music_playlist(pid: str):
+    return {"id": pid, "name": "Road trip", "cover": None, "songs": SONGS}
+
+
+@app.get("/api/music/artists")
+def music_artists():
+    return {"artists": [{"id": "ar1", "name": "Band", "albumCount": 1, "cover": None}]}
+
+
+@app.get("/api/music/artist/{aid}")
+def music_artist(aid: str):
+    return {"id": aid, "name": "Band", "albumCount": 1, "cover": None, "albums": [ALBUM]}
+
+
+@app.get("/api/music/search")
+def music_search(q: str):
+    return {"artists": [{"id": "ar1", "name": "Band", "cover": None}], "albums": [ALBUM], "songs": SONGS}
+
+
+@app.get("/api/music/random")
+def music_random(size: int = 50):
+    return {"songs": SONGS}
+
+
+@app.get("/api/music/lyrics/{sid}")
+def music_lyrics(sid: str):
+    return {"synced": True, "lines": [{"start": 0, "text": "La la la"}, {"start": 1500, "text": "Second line"}]}
+
+
+@app.post("/api/music/played/{sid}")
+def music_played(sid: str):
+    STATE["music_played"].append(sid)
+    return {"ok": True}
+
+
+@app.get("/api/music/discover")
+def music_discover():
+    return {"enabled": True, "madeForYou": [{"id": "mfy:1", "name": "Daily Mix", "subtitle": "For you", "cover": None}],
+            "playlists": [], "news": [], "trending": [], "genres": [],
+            "releases": [{"foreignAlbumId": "r1", "title": "New One", "artist": "Band", "foreignArtistId": "art1", "releaseDate": "2020-01-01"}],
+            "recommended": [{"id": "art1", "name": "Band", "subtitle": "Like what you play"}]}
+
+
+@app.get("/api/music/discover/playlist/{pid}")
+def music_discover_playlist(pid: str):
+    return {"id": pid, "name": "Daily Mix", "curator": "aurral", "cover": None, "total": 2, "owned": 1, "saved": False,
+            "songs": [SONGS[0], {"id": "x9", "title": "Preview Song", "artist": "Other", "album": "", "stream": "/music/stream/x9", "preview": True}]}
+
+
+@app.post("/api/music/discover/playlist/{pid}/get")
+def music_discover_get(pid: str):
+    STATE["music_got"].append(pid)
+    return {"ok": True}
+
+
+@app.get("/api/music/requests")
+def music_requests():
+    return {"requests": []}
+
+
+@app.post("/api/music/request")
+async def music_request(request: Request):
+    STATE["music_requests"].append(await request.json())
+    return {"state": "requested"}
+
+
+@app.get("/api/music/catalog")
+def music_catalog(q: str):
+    return {"artists": [{"foreignArtistId": "art1", "name": "Band"}], "albums": []}
+
+
+@app.get("/api/music/catalog/artist/{aid}")
+def music_catalog_artist(aid: str):
+    return {"artist": {"foreignArtistId": aid, "name": "Band", "overview": "A band.", "following": False},
+            "albums": [{"foreignAlbumId": "r1", "title": "New One", "artist": "Band", "foreignArtistId": aid, "year": "2020", "type": "Album"}]}
+
+
+@app.get("/music/stream/{sid}")
+def music_stream(sid: str):
+    return FileResponse(CLIP, media_type="video/x-matroska")
+
+
+@app.get("/music/cover/{cid}")
+def music_cover(cid: str, size: int = 300):
+    return Response(png(8, 8, COLORS[2]), media_type="image/png")
 
 
 @app.get("/_state")

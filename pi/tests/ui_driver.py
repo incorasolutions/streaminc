@@ -78,10 +78,10 @@ steps = [
     (2500, lambda: (check("profiles first", page() == "ProfilesPage", page()), shot("01-profiles"))),
     (0, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                  # Ana (Kids)
     (1500, lambda: (check("kids home", page() == "HomePage" and backend.profileKids, page()), shot("02-home-kids"))),
-    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 4), key(Qt.Key_Return))),               # → past Settings: the box menu
+    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 6), key(Qt.Key_Return))),               # → past Settings: the box menu
     (800, lambda: (shot("02b-box-menu"), key(Qt.Key_Down), key(Qt.Key_Down), key(Qt.Key_Up), key(Qt.Key_Up), key(Qt.Key_Return))),  # ↓↓↑↑ in the menu: Switch profile
     (1200, lambda: (check("↑/↓ stay in the box menu", page() == "ProfilesPage", page()), key(Qt.Key_Escape))),
-    (800, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 3), key(Qt.Key_Return))),               # Settings
+    (800, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 5), key(Qt.Key_Return))),               # Settings
     (800, lambda: (check("settings", page() == "SettingsPage", page()), shot("03-settings"))),
     (0, lambda: key(Qt.Key_Return)),                                                         # Profile: switch
     (800, lambda: (check("switch profile", page() == "ProfilesPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),
@@ -128,12 +128,45 @@ steps = [
     (0, lambda: key(Qt.Key_Return)),                                                         # Episode 3: not on the server → Download & play
     (2500, lambda: (check("episode download started", "episode:1003" in state()["auto"], state()["auto"]), shot("15-waiting"))),
     (0, lambda: (key(Qt.Key_Escape), key(Qt.Key_Escape))),
-    (1000, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 2), key(Qt.Key_Return))),               # Live TV
+    (1000, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 3), key(Qt.Key_Return))),               # Live TV
     (1500, lambda: (check("live", page() == "LivePage", page()), shot("16-live"), key(Qt.Key_Return))),
     (3500, lambda: (check("live player", page() == "LivePlayerPage", page()), check("live plays", player.property("position") > 0.3, player.property("position")),
                     shot("17-live-player"), player.command(["playlist-next"]))),
     (3000, lambda: (check("channel down", backend.setting("liveChannel") == "c2", backend.setting("liveChannel")), key(Qt.Key_Escape))),
     (1500, lambda: (check("back from live", page() == "LivePage" and not player.property("running"), page()), key(Qt.Key_Escape))),
+    # Music: Shuffle all plays (sound only), Made for you → Get playlist, an album → Play, a new release → get it
+    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Left, 7), key(Qt.Key_Right, 4), key(Qt.Key_Return))),          # top bar: Home, →→→→ Music
+    (2500, lambda: (check("music page", page() == "MusicPage", page()), shot("18-music"), key(Qt.Key_Return))),          # Shuffle all (focused first)
+    (3500, lambda: (check("now playing", page() == "NowPlayingPage", page()),
+                    check("music plays", player.property("music") and player.property("running") and player.property("position") > 0.3, player.property("position")),
+                    check("play counted", len(state()["music_played"]) >= 1, state()["music_played"]),
+                    shot("19-now-playing"), key(Qt.Key_Escape))),
+    (1200, lambda: (check("music keeps playing while browsing", page() == "MusicPage" and player.property("running"), page()), key(Qt.Key_Down), key(Qt.Key_Return))),  # Made for you
+    (2000, lambda: (check("aurral playlist", page() == "MusicTracksPage", page()), shot("20-made-for-you"), key(Qt.Key_Right, 2), key(Qt.Key_Return))),   # Get playlist
+    (1500, lambda: (check("playlist got", "mfy:1" in state()["music_got"], state()["music_got"]), key(Qt.Key_Escape))),
+    (1000, lambda: (key(Qt.Key_Down), key(Qt.Key_Return))),                                 # Recently added: Album One
+    (2000, lambda: (check("album", page() == "MusicTracksPage", page()), shot("21-album"), key(Qt.Key_Return))),            # Play
+    (3000, lambda: (check("album plays", page() == "NowPlayingPage" and player.property("playlistPos") == 0 and player.property("running"), player.property("playlistPos")),
+                    key(Qt.Key_Escape))),
+    (1000, lambda: key(Qt.Key_Escape)),
+    (1000, lambda: (check("back on music", page() == "MusicPage", page()), key(Qt.Key_Down), key(Qt.Key_Return))),          # a new release: get it
+    (1500, lambda: (check("release requested", [r.get("id") for r in state()["music_requests"]] == ["r1"], state()["music_requests"]), shot("22-music-rows"))),
+    (0, lambda: player.stop()),
+    # What to watch: browse everything with filters; a title's page has the rows after Cast & crew
+    (800, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Left, 7), key(Qt.Key_Right, 2), key(Qt.Key_Return))),
+    (2500, lambda: (check("what to watch", page() == "ExplorePage" and len(var(nav.property("currentItem").property("items"))) > 0, page()),
+                    shot("23-what-to-watch"), key(Qt.Key_Right), key(Qt.Key_Return))),                       # Series
+    (1500, lambda: (check("series explored", (state().get("explore") or [{}])[-1].get("kind") == "tv", state().get("explore")),
+                    key(Qt.Key_Left), key(Qt.Key_Return))),                                                   # Movies
+    (1500, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Return))),                                                  # ↓↓ the grid, OK
+    (2500, lambda: (check("title from what to watch", page() == "DetailsPage", page()),
+                    check("rows after cast & crew", [r.toVariant()["title"] if hasattr(r, "toVariant") else r["title"] for r in var(nav.property("currentItem").property("rows"))][:4]
+                          == ["Trailers & extras  ·  YouTube", "More like this", "More from this cast & crew", "More from Village Roadshow"],
+                          [r["title"] for r in var(nav.property("currentItem").property("rows"))]),
+                    check("reviews", len(var(nav.property("currentItem").property("reviewList"))) == 1, ""),
+                    key(Qt.Key_Down, 2))),
+    (800, lambda: (shot("24-cast-and-crew"), key(Qt.Key_Down, 3))),
+    (800, lambda: shot("25-more-rows")),
     (800, lambda: app.quit()),
 ]
 

@@ -1,6 +1,6 @@
 import QtQuick
 
-// The menu at the top: Home, Search, Live TV (when the bridge has it), Settings; the profile on the right.
+// The menu at the top: Home, Search, What to watch, Live TV and Music (when the bridge has them), Settings; the profile on the right.
 FocusScope {
     id: bar
     property string current: "home"
@@ -15,7 +15,9 @@ FocusScope {
         focus: true
         Btn { property string key: "home"; text: "Home"; small: true; primary: bar.current === key; onClicked: if (bar.current !== key) app.home() }
         Btn { property string key: "search"; text: "Search"; small: true; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("SearchPage.qml") }
+        Btn { property string key: "explore"; text: "What to watch"; small: true; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("ExplorePage.qml") }
         Btn { property string key: "live"; text: "Live TV"; small: true; visible: app.features.liveTv === true; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("LivePage.qml") }
+        Btn { property string key: "music"; text: app.musicOn ? "♪ Music" : "Music"; small: true; visible: app.features.music === true; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("MusicPage.qml") }
         Btn { property string key: "settings"; text: "Settings"; small: true; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("SettingsPage.qml") }
     }
     // The profile on the right is a button: Switch profile, Restart streaminc, Restart / Turn off the box.

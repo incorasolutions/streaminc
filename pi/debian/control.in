@@ -5,7 +5,7 @@ Priority: optional
 Architecture: all
 Maintainer: streaminc <streaminc@localhost>
 Installed-Size: @SIZE@
-Depends: python3 (>= 3.11), python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtqml, python3-pyside6.qtquick, python3-pyside6.qtnetwork, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, cage, mpv, qt6-wayland, python3-httpx, python3-cryptography, v4l-utils, ir-keytable, sudo, adduser
+Depends: python3 (>= 3.11), python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtqml, python3-pyside6.qtquick, python3-pyside6.qtnetwork, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, cage, mpv, yt-dlp, qt6-wayland, python3-httpx, python3-cryptography, v4l-utils, ir-keytable, sudo, adduser
 Recommends: fonts-inter
 Description: streaminc for the TV (Raspberry Pi and other Debian boxes)
  Your movies, series and Live TV from your Streaminc bridge, made for the TV

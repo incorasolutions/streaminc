@@ -110,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
     relay = Relay(bridge)
     backend = Backend(bridge, args.name)
     player = Player(os.environ.get("XDG_RUNTIME_DIR") or folder())
+    from . import ytdlp
+    ytdlp.refresh_in_background(folder())     # trailers: an up-to-date yt-dlp (weekly)
 
     engine = QQmlApplicationEngine()
     win = load(engine, backend, player)
