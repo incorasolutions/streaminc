@@ -96,7 +96,9 @@ class Backend(QObject):
     @Slot(str, str, str, result=QObject)
     def request(self, method: str, path: str, body: str = "") -> Reply:
         data = json.loads(body) if body else None
-        return self._run(lambda: self.bridge.call(method, path, json=data, timeout=120 if method != "GET" else 45))
+        # release searches ask every indexer (a whole season can take minutes; the bridge gives up at 170 s)
+        slow = method != "GET" or "/releases" in path
+        return self._run(lambda: self.bridge.call(method, path, json=data, timeout=180 if "/releases" in path else 120 if slow else 45))
 
     @Slot(str, result=QObject)
     def get(self, path: str) -> Reply:

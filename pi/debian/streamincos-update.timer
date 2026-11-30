@@ -1,0 +1,9 @@
+[Unit]
+Description=streamincOS: updates every night at 04:00
+
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

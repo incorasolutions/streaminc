@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response
 
 app = FastAPI()
 CLIP = os.environ.get("STREAMINC_TEST_CLIP", "")
-STATE = {"watch": {"marks": {}, "progress": {}}, "auto": [], "status": {}, "profile": "main", "saved_sub": None}
+STATE = {"watch": {"marks": {}, "progress": {}}, "auto": [], "status": {}, "profile": "main", "saved_sub": None, "grabs": []}
 COLORS = [(90, 134, 230), (230, 115, 90), (90, 192, 140), (230, 184, 90), (180, 90, 230), (90, 200, 230)]
 
 
@@ -97,6 +97,22 @@ def series_detail(tvdb: int):
 @app.get("/api/{kind}/{item}/status")
 def status(kind: str, item: int):
     return STATE["status"].get(f"{kind}:{item}") or ({"state": "ready", "playable": True} if kind == "episode" and item < 1003 else {"state": "none"})
+
+
+@app.get("/api/{kind}/{item}/releases")
+def releases(kind: str, item: int, scope: str = "episode"):
+    rel = lambda g, q, size, pack=False: {"guid": g, "indexerId": 1, "indexer": "Tracker", "title": f"Breaking.Bad.{g}.{q}",
+                                          "size": size, "seeders": 40, "quality": q, "ageHours": 30, "approved": True,
+                                          "fullSeason": pack, "audio": ["English"]}
+    if scope == "season":
+        return {"releases": [rel("S01.pack", "WEBDL-1080p", 12_000_000_000, True)], "hidden": 2, "limit": "720p–1080p"}
+    return {"releases": [rel("ep.1080", "WEBDL-1080p", 2_100_000_000), rel("ep.720", "HDTV-720p", 900_000_000)], "hidden": 0, "limit": ""}
+
+
+@app.post("/api/{kind}/{item}/grab")
+async def grab(kind: str, item: int, request: Request, scope: str = "episode"):
+    STATE["grabs"].append(f"{kind}:{item}:{scope}:{(await request.json())['guid']}")
+    return {"ok": True}
 
 
 @app.post("/api/{kind}/{item}/auto")

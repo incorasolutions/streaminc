@@ -1,4 +1,4 @@
-# streaminc on the TV box (streamincOS, phase 1)
+# streaminc on the TV box (streamincOS)
 
 streaminc for a **Raspberry Pi** (or any Debian box) plugged into the TV: it boots straight into streaminc and
 the TV remote drives it over HDMI (CEC). It's the same streaminc as on your TV, phone, tablet and PCs: same bridge,
@@ -28,10 +28,40 @@ of it while a video plays (the way Pi media players play video).
 - **Updates** come from your bridge (Settings → Update), installed by apt: update the bridge with the newest
   `streaminc-source.zip` (or let it fetch apps from GitHub Releases), and the box offers the new version.
 - Subtitle background (Dark box, Black box…) and size: the player's ⚙ menu.
+- **Choose a release** to download (movie: the button; episode: Menu), this episode or the whole season.
 - **Switch profile, Restart streaminc, Restart / Turn off the box**: the button at the top right (→ past Settings,
   or Menu).
 
-## Install (Raspberry Pi OS Lite 64-bit, "trixie", or Debian 13+)
+## The easy way: flash streamincOS (phase 3, the image file is coming)
+
+`streamincOS-<version>.img.xz` is Raspberry Pi OS Lite (64-bit, Debian 13) with streaminc already set up
+(everything `streamincos setup` below does), plus a **protected system** like LibreELEC.
+
+1. Raspberry Pi Imager → *Choose OS* → **Use custom** → pick `streamincOS-<version>.img.xz` → your SD card or SSD.
+   In Imager's settings (⚙ / *Edit settings*) set a user name and password, Wi-Fi (if no network cable) and SSH.
+   An 8 GB card or bigger.
+2. Put it in the Pi and turn it on. The first start takes a minute longer and restarts once by itself
+   (the data partition grows to the whole disk, the disk gets its own ID, protection turns on). Then streaminc
+   opens: pair it with your bridge as usual.
+
+**Protected system**: the system partition is read-only while the box runs; whatever changes it is kept in memory
+and gone at the next start, so a power cut can't damage it. streaminc's settings, pairing and log are on their own
+**data partition** (`/var/lib/streaminc`), which stays writable.
+
+- **Updates**: streaminc updates from the bridge (Settings → Update) are written to the real system disk, then the
+  box restarts. System and security updates run every night at 04:00 the same way (a restart only if something
+  changed); now: `sudo streamincos update`.
+- **Changing the system yourself** (e.g. `apt install`, a new Wi-Fi network): `sudo streamincos protect off`,
+  `sudo reboot`, make the change, then `sudo streamincos protect on` and `sudo reboot`.
+  `streamincos status` shows whether it is protected.
+
+Build the image yourself (Linux, as root; on a PC also `qemu-user-static`):
+
+```bash
+sudo pi/image/build-image.sh 0.44.0 android/Streaminc-pi.deb ./out
+```
+
+## Install on your own Raspberry Pi OS (Raspberry Pi OS Lite 64-bit, "trixie", or Debian 13+)
 
 1. Flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager (set Wi-Fi/SSH there if you like), boot it.
 2. Copy `Streaminc-pi.deb` to the Pi (or download it from your bridge: it is in the update zip, `android/` folder) and:
@@ -66,8 +96,8 @@ Safe to run again; every file it changes is backed up next to it (`*.before-stre
   longer starts at boot).
 
 Then `sudo reboot`. Everyday: `streamincos status`, `streamincos logs`, `sudo streamincos update`,
-`sudo streamincos restart`. A fully read-only system comes with the ready-made image (phase 3), which can give your
-settings their own partition.
+`sudo streamincos restart`. The protected (read-only) system needs the data partition of the streamincOS image
+(above).
 
 ## The remote
 
@@ -99,7 +129,6 @@ turn it on. A USB or Bluetooth remote/keyboard works as well.
   Back to the text login: `sudo systemctl disable --now streaminc-tv`.
 - On a Raspberry Pi the install sets the screen to 1080p (like LibreELEC; smooth on 4K TVs, the TV upscales):
   `video=HDMI-A-1:1920x1080@60` is added once to `/boot/firmware/cmdline.txt` (backup next to it); reboot once.
-- Coming next: a ready `streamincOS.img` to flash (with a read-only system).
 
 ## For developers
 

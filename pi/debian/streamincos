@@ -6,6 +6,8 @@
 #   streamincos logs            streaminc's log (last 100 lines)
 #   sudo streamincos update     system + security updates now (they also run by themselves every night)
 #   sudo streamincos restart    restart streaminc on the TV
+#   sudo streamincos protect on|off|status   protected system: nothing can change it while it runs
+#                               (streamincOS image: on; settings live on their own data partition)
 #   (setup also shows the streaminc logo while the box starts: a Plymouth theme)
 #
 # Nothing in your bridge or your media is touched. Backups: <file>.before-streamincos next to each changed file.
@@ -15,6 +17,8 @@ ROOT="${STREAMINCOS_ROOT:-}"            # tests run it against a pretend Pi fold
 DRY="${STREAMINCOS_DRY:-}"              # tests: print the commands instead of running them
 BOOT="$ROOT/boot/firmware"
 DATA="$ROOT/var/lib/streaminc"
+IMAGE="${STREAMINCOS_IMAGE:-}"          # building the streamincOS image (inside its chroot)
+LOWER="${STREAMINCOS_LOWER:-/media/root-ro}"   # protected system: the real system disk, read-only
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '    \033[32m✓\033[0m %s\n' "$*"; }
@@ -72,7 +76,7 @@ video_memory() {  # like LibreELEC: dtoverlay=vc4-kms-v3d,cma-512 (the display/v
 setup() {
   need_root setup
   say "Checking this Pi"
-  if [ -z "$ROOT" ]; then
+  if [ -z "$ROOT" ] && [ -z "$IMAGE" ]; then
     grep -q "Raspberry Pi" /proc/device-tree/model 2>/dev/null || { echo "This isn't a Raspberry Pi." >&2; exit 1; }
     . /etc/os-release
     [ "${VERSION_CODENAME:-}" = "trixie" ] || [ "${VERSION_ID:-0}" -ge 13 ] 2>/dev/null || {
@@ -137,7 +141,7 @@ CONF
 
   # What the system runs from: an SD card (mmcblk) or an SSD (NVMe HAT or USB).
   local rootdev="${STREAMINCOS_ROOTDEV:-$(findmnt -no SOURCE / 2>/dev/null || true)}"
-  if [[ "$rootdev" == *mmcblk* ]]; then
+  if [[ "$rootdev" == *mmcblk* ]] || [ -n "$IMAGE" ]; then
     say "Kind to the SD card and to power cuts"
     mkdir -p "$ROOT/etc/systemd/journald.conf.d"
     cat > "$ROOT/etc/systemd/journald.conf.d/streamincos.conf" <<'CONF'
@@ -175,6 +179,134 @@ CONF
   echo "    After that it boots quietly straight into streaminc. Backups of changed files: *.before-streamincos"
 }
 
+
+# ---------------------------------------------------------------- protected system (the streamincOS image)
+# The system disk is read-only and changes made while it runs live in RAM (gone at the next start), like
+# LibreELEC: a power cut can't damage it. streaminc's settings, pairing and log are on their own data partition
+# (/var/lib/streaminc), which stays writable. Updates are written to the real disk (on_disk), then the box restarts.
+
+protected_now() { [ "$(findmnt -no FSTYPE / 2>/dev/null)" = overlay ] && mountpoint -q "$LOWER" 2>/dev/null; }
+
+on_disk() {  # on_disk <command…>: run a command on the real system disk (when protected; otherwise just run it)
+  if ! protected_now; then run "$@"; return; fi
+  local d rc=0 mounted=()
+  run mount -o remount,rw "$LOWER"
+  for d in dev dev/pts proc sys run boot/firmware var/lib/streaminc; do
+    mountpoint -q "/$d" || continue
+    run mount --bind "/$d" "$LOWER/$d" && mounted=("$LOWER/$d" "${mounted[@]}")
+  done
+  if [ -f "$LOWER/etc/resolv.conf" ] && [ ! -L "$LOWER/etc/resolv.conf" ]; then   # today's network settings
+    run mount --bind /etc/resolv.conf "$LOWER/etc/resolv.conf" && mounted=("$LOWER/etc/resolv.conf" "${mounted[@]}")
+  fi
+  run chroot "$LOWER" env SYSTEMD_OFFLINE=1 "$@" || rc=$?
+  for d in "${mounted[@]}"; do run umount -l "$d" || true; done
+  sync
+  run mount -o remount,ro "$LOWER" || warn "the system disk stays writable until the next restart"
+  return $rc
+}
+
+protect() {
+  local f="$BOOT/cmdline.txt"
+  case "${1:-status}" in
+    on)
+      need_root "protect on"
+      if [ -z "$ROOT" ] && ! mountpoint -q /var/lib/streaminc; then
+        echo "streaminc's settings are not on their own data partition here, so protecting the system would lose" >&2
+        echo "them at every restart. The streamincOS image has that partition; this box keeps working unprotected." >&2
+        exit 1
+      fi
+      [ -n "$ROOT" ] || dpkg -s overlayroot >/dev/null 2>&1 || run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q overlayroot
+      if ! grep -q "overlayroot=tmpfs" "$f"; then
+        backup "$f"
+        sed -i '1 s/^/overlayroot=tmpfs:recurse=0 /' "$f"
+      fi
+      mkdir -p "$ROOT/etc/apt/apt.conf.d"
+      cat > "$ROOT/etc/apt/apt.conf.d/53streamincos-protected" <<'CONF'
+// streamincOS protected system: updates go to the real disk with "streamincos update" (every night at 04:00).
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Unattended-Upgrade "0";
+CONF
+      run systemctl enable streamincos-update.timer
+      ok "protected from the next start (updates: every night at 04:00, then a restart only if something changed)" ;;
+    off)
+      need_root "protect off"
+      sed -i 's/overlayroot=tmpfs[^ ]* //' "$f"
+      if protected_now; then
+        on_disk rm -f /etc/apt/apt.conf.d/53streamincos-protected
+        on_disk systemctl disable streamincos-update.timer
+      else
+        rm -f "$ROOT/etc/apt/apt.conf.d/53streamincos-protected"
+        run systemctl disable streamincos-update.timer
+      fi
+      ok "not protected from the next start: sudo reboot (turn it back on with: sudo streamincos protect on)" ;;
+    status)
+      if protected_now; then echo "protected (the system disk is read-only; changes made now are gone at the next start)"
+      else echo "not protected"; fi
+      if grep -q "overlayroot=tmpfs" "$f" 2>/dev/null; then echo "from the next start: protected"
+      else echo "from the next start: not protected"; fi ;;
+    *) echo "streamincos protect on|off|status" >&2; exit 1 ;;
+  esac
+}
+
+update() {  # system + security updates, on the real disk when protected; --nightly restarts by itself if needed
+  need_root update
+  local before after
+  before=$(on_disk dpkg-query -W -f='${Package}=${Version}\n' 2>/dev/null | md5sum)
+  on_disk env DEBIAN_FRONTEND=noninteractive apt-get update -q
+  on_disk env DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y -q -o Dpkg::Options::=--force-confold
+  on_disk apt-get clean
+  after=$(on_disk dpkg-query -W -f='${Package}=${Version}\n' 2>/dev/null | md5sum)
+  if protected_now; then
+    if [ "$before" = "$after" ]; then echo "Up to date."; return 0; fi
+    echo "Updates installed on the system disk; they are used after a restart."
+    [ "${1:-}" = "--nightly" ] && run systemctl reboot || echo "Restart now: sudo reboot"
+  elif [ -f /run/reboot-required ]; then
+    [ "${1:-}" = "--nightly" ] && run systemctl reboot || echo "An update needs a restart: sudo reboot"
+  else
+    echo "Up to date."
+  fi
+}
+
+install_deb() {  # a streaminc update from the bridge (started by install-update): onto the real disk, then restart
+  need_root install-deb
+  local deb="$1"
+  [ "$(dpkg-deb -f "$deb" Package)" = "streaminc-tv" ] || { echo "not a streaminc-tv package" >&2; exit 3; }
+  on_disk env DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confold "$deb"
+  rm -f "$deb"
+  run systemctl reboot
+}
+
+firstboot() {  # the streamincOS image's first start: data partition to the whole disk, new disk ID, protect, restart
+  need_root firstboot
+  say "streamincOS: first start"
+  local src disk n old new
+  src=$(findmnt -no SOURCE /var/lib/streaminc 2>/dev/null || true)
+  if [ -n "$src" ]; then
+    disk="/dev/$(lsblk -no pkname "$src")"
+    n=$(cat "/sys/class/block/$(basename "$src")/partition")
+    run growpart "$disk" "$n" || true                  # "NOCHANGE" when it is already as big as it can be
+    run resize2fs "$src" || true
+    ok "data partition: $(df -h --output=size /var/lib/streaminc | tail -1 | tr -d ' ')"
+    # Every box gets its own disk ID (two streamincOS disks on one Pi must not look alike).
+    old=$(sfdisk --disk-id "$disk" 2>/dev/null || true)
+    new=$(printf '0x%08x' "$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')")
+    if [ -n "$old" ]; then
+      run sfdisk --disk-id "$disk" "$new" >/dev/null 2>&1 || true
+      if [ "$(sfdisk --disk-id "$disk" 2>/dev/null)" = "$new" ]; then
+        sed -i "s/PARTUUID=${old#0x}-/PARTUUID=${new#0x}-/g" "$ROOT/etc/fstab" "$BOOT/cmdline.txt"
+        ok "disk ID ${new#0x}"
+      fi
+    fi
+  fi
+  chown streaminc:streaminc /var/lib/streaminc 2>/dev/null || true
+  chmod 700 /var/lib/streaminc
+  run systemctl disable streamincos-firstboot.service
+  protect on
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$DATA/streamincos-firstboot"
+  sync
+  run systemctl reboot
+}
+
 # ---------------------------------------------------------------- everyday commands
 
 status() {
@@ -187,17 +319,23 @@ status() {
   echo "streamincOS      $( [ -f "$DATA/streamincos-setup" ] && echo "set up $(cat "$DATA/streamincos-setup")" || echo "not set up (sudo streamincos setup)")"
   echo "video memory     ${cma:-?}    screen: ${mode:-?} (the Pi's output is set to 1080p)"
   echo "temperature      $(vcgencmd measure_temp 2>/dev/null | cut -d= -f2 || echo ?)   $(vcgencmd get_throttled 2>/dev/null || true)"
-  echo "updates          $(systemctl is-enabled apt-daily-upgrade.timer 2>/dev/null || echo ?) (security updates every night)"
+  if protected_now; then
+    echo "system disk      protected (read-only; updates every night at 04:00)"
+    echo "data partition   $(df -h --output=used,size /var/lib/streaminc 2>/dev/null | tail -1 | awk '{print $1" used of "$2}')"
+  else
+    echo "system disk      not protected"
+    echo "updates          $(systemctl is-enabled apt-daily-upgrade.timer 2>/dev/null || echo ?) (security updates every night)"
+  fi
 }
 
 case "${1:-}" in
   setup)   setup ;;
   status)  status ;;
   logs)    tail -n 100 /var/lib/streaminc/streaminc.log 2>/dev/null || sudo tail -n 100 /var/lib/streaminc/streaminc.log ;;
-  update)  need_root update
-           run env DEBIAN_FRONTEND=noninteractive apt-get update -q
-           run env DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y -q -o Dpkg::Options::=--force-confold
-           [ -f /run/reboot-required ] && echo "An update needs a restart: sudo reboot" || echo "Up to date." ;;
+  update)  update "${2:-}" ;;
+  protect) protect "${2:-status}" ;;
+  install-deb) install_deb "$2" ;;
+  firstboot) firstboot ;;
   restart) need_root restart; run systemctl restart streaminc-tv ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

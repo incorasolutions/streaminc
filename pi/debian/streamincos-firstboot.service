@@ -1,0 +1,14 @@
+[Unit]
+Description=streamincOS: first start (data partition, disk ID, protected system)
+After=local-fs.target cloud-final.service cloud-init.target
+Before=streaminc-tv.service
+RequiresMountsFor=/var/lib/streaminc
+ConditionPathExists=!/var/lib/streaminc/streamincos-firstboot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/streamincos firstboot
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

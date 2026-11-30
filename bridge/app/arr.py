@@ -26,8 +26,10 @@ class ArrClient:
             raise ArrError(f"{self.name} is not configured")
         try:
             r = await self._client.request(method, path, **kw)
+        except httpx.TimeoutException as e:
+            raise ArrError(f"{self.name} took too long to answer (the indexers may be slow); try again") from e
         except httpx.HTTPError as e:
-            raise ArrError(f"{self.name} unreachable: {e}") from e
+            raise ArrError(f"{self.name} unreachable: {str(e) or type(e).__name__}") from e
         if r.status_code >= 400:
             raise ArrError(f"{self.name} {method} {path} -> {r.status_code}: {r.text[:300]}")
         if not r.content:
@@ -68,7 +70,9 @@ class ArrClient:
         return data or []
 
     async def releases(self, **params) -> list[dict]:
-        return await self.get("/release", **params) or []
+        # A search asks every indexer: a whole season can take minutes (the apps wait 180 s for the bridge).
+        return await self._req("GET", "/release", params={k: v for k, v in params.items() if v is not None},
+                               timeout=httpx.Timeout(170.0, connect=10.0)) or []
 
     async def grab(self, guid: str, indexer_id: int) -> Any:
         return await self.post("/release", {"guid": guid, "indexerId": indexer_id})

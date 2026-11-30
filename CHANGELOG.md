@@ -9,6 +9,19 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.44.0 (2026-11-30): choose a release on the Pi; whole-season search fixed; streamincOS protected system (Pi)
+
+- **Bridge: "Search failed: Sonarr unreachable:"** when choosing a release for a whole season. Sonarr asks every
+  indexer and that can take over a minute; the bridge gave up after 60 seconds (with an empty message). It now waits
+  up to 170 seconds for release searches and says "took too long to answer" if even that isn't enough.
+- **Choose a release on the Pi**, like on the TV app: **Choose a release** on a movie, and **Menu** on an episode
+  that isn't on the server: **This episode** or **Whole season** (season packs first), OK downloads it.
+- **streamincOS protected system** (for the ready-to-flash image, coming next): `pi/image/build-image.sh` builds
+  Raspberry Pi OS Lite with streaminc set up, a read-only system like LibreELEC and a data partition for streaminc's
+  settings. `sudo streamincos protect on|off|status`; streaminc updates and nightly (04:00) system updates are
+  written to the real disk, then the box restarts. Boxes set up by hand keep working exactly as before.
+- The bridge program is now 0.44.0 (update it with the zip as usual); the phone, tablet, TV and PC apps stay 0.40.1.
+
 ## v0.43.2 (2026-11-30): no mouse pointer on the TV (Pi)
 
 - **Pi**: a mouse pointer sat in the middle of the screen after every reboot. The display server now uses an

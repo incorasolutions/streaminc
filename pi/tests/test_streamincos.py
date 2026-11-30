@@ -106,3 +106,37 @@ def test_on_an_ssd_the_log_stays_on_disk(tmp_path):
     out = run(root, "setup", dev="/dev/nvme0n1p2")
     assert "SSD" in out and not (root / "etc/systemd/journald.conf.d/streamincos.conf").exists()
     assert "dtoverlay=vc4-kms-v3d,cma-512" in (root / "boot/firmware/config.txt").read_text()   # the rest as on an SD card
+
+
+def test_protect_on_and_off(tmp_path):
+    """streamincOS image: the system disk is read-only while it runs (overlayroot), the data partition is not."""
+    root = pretend_pi(tmp_path)
+    out = run(root, "protect", "on")
+    cmd = (root / "boot/firmware/cmdline.txt").read_text()
+    assert cmd.startswith("overlayroot=tmpfs:recurse=0 ") and cmd.count("\n") == 1     # recurse=0: data stays writable
+    assert "RUN: systemctl enable streamincos-update.timer" in out
+    assert 'Unattended-Upgrade "0"' in (root / "etc/apt/apt.conf.d/53streamincos-protected").read_text()
+    run(root, "protect", "on")
+    assert (root / "boot/firmware/cmdline.txt").read_text().count("overlayroot=") == 1   # twice changes nothing
+    assert "from the next start: protected" in run(root, "protect", "status")
+    out = run(root, "protect", "off")
+    assert (root / "boot/firmware/cmdline.txt").read_text() == CMDLINE
+    assert not (root / "etc/apt/apt.conf.d/53streamincos-protected").exists()
+    assert "RUN: systemctl disable streamincos-update.timer" in out
+
+
+def test_image_build_keeps_the_log_in_memory(tmp_path):
+    root = pretend_pi(tmp_path)
+    subprocess.run(["bash", TOOL, "setup"], env={**os.environ, "STREAMINCOS_ROOT": str(root), "STREAMINCOS_DRY": "1",
+                                                "STREAMINCOS_ROOTDEV": "/dev/loop0", "STREAMINCOS_IMAGE": "1"},
+                   capture_output=True, text=True, check=True)
+    assert "Storage=volatile" in (root / "etc/systemd/journald.conf.d/streamincos.conf").read_text()
+
+
+def test_updates_from_the_bridge_go_to_the_real_disk_when_protected():
+    s = open(os.path.join(PI, "debian", "install-update")).read()
+    assert "/media/root-ro" in s and "streamincos install-deb /run/streaminc-update.deb" in s
+    units = os.path.join(PI, "debian")
+    assert "OnCalendar=*-*-* 04:00" in open(os.path.join(units, "streamincos-update.timer")).read()
+    fb = open(os.path.join(units, "streamincos-firstboot.service")).read()
+    assert "Before=streaminc-tv.service" in fb and "ConditionPathExists=!/var/lib/streaminc/streamincos-firstboot" in fb

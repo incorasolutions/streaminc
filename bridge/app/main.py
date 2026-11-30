@@ -43,7 +43,7 @@ from . import appupdates
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "0.40.1"
+VERSION = "0.44.0"
 from contextlib import asynccontextmanager
 
 

@@ -1,0 +1,8 @@
+[Unit]
+Description=streamincOS: system and security updates (protected system)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/streamincos update --nightly

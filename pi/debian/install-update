@@ -10,6 +10,12 @@ mkdir -p /var/cache/streaminc-tv
 chmod 700 /var/cache/streaminc-tv
 cp -- "$SRC" "$DST"                          # a root-owned copy: what is checked is what is installed
 [ "$(dpkg-deb -f "$DST" Package)" = "streaminc-tv" ] || { echo "not a streaminc-tv package" >&2; exit 3; }
+# streamincOS protected system: the update goes onto the real system disk, then the box restarts.
+if [ "$(findmnt -no FSTYPE / 2>/dev/null)" = overlay ] && mountpoint -q /media/root-ro; then
+  cp -- "$DST" /run/streaminc-update.deb
+  systemd-run --unit="streaminc-tv-update-$(date +%s)" --collect --quiet /usr/sbin/streamincos install-deb /run/streaminc-update.deb
+  exit 0
+fi
 # The install restarts streaminc: it runs outside this service.
 systemd-run --unit="streaminc-tv-update-$(date +%s)" --collect --quiet \
   /bin/sh -c "DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confold $DST"
