@@ -135,6 +135,12 @@ def sub_saved(kind: str, item: int):
     return {"saved": STATE["saved_sub"]}
 
 
+@app.delete("/api/subtitles/saved/{kind}/{item}")
+def sub_forget(kind: str, item: int):
+    STATE["saved_sub"] = None
+    return {"saved": None}
+
+
 @app.put("/api/subtitles/saved/{kind}/{item}")
 async def sub_save(kind: str, item: int, request: Request):
     STATE["saved_sub"] = await request.json()
@@ -143,7 +149,8 @@ async def sub_save(kind: str, item: int, request: Request):
 
 @app.get("/api/subtitles/{kind}/{item}")
 def sub_search(kind: str, item: int, langs: str = ""):
-    return {"subtitles": [{"id": "os:1", "provider": "opensubtitles", "lang": "en", "langName": "English", "label": "Test.1080p"}]}
+    return {"subtitles": [{"id": "os:1", "provider": "opensubtitles", "lang": "en", "langName": "English", "label": "Test.1080p"},
+                          {"id": "rl:2", "provider": "regielive", "lang": "ro", "langName": "Română", "label": "Test.RO"}]}
 
 
 @app.get("/api/live/channels")

@@ -9,6 +9,23 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.40.1 (2026-11-30): the Pi player made for the remote: info bar, audio and subtitle menus
+
+- **Pi**: streaminc's own overlay inside mpv, made for a TV remote (mpv's bar needs a mouse, so on a TV it flashed
+  and vanished): **title, progress bar and time** on any key, kept while paused, fading 4 s after playback goes on.
+- **↑ = audio menu, ↓ = subtitles menu**: a list you move through with ↑/↓, choose with OK, close with Back. The
+  subtitles menu has Off, the file's and downloaded subtitles, and **Find more subtitles…** (streaminc's search
+  through the bridge; playback goes on at the same place with the one you choose). OK pauses and plays (with the
+  bar); ⏯ ⏪ ⏩ work too.
+- The menus **scroll** (at most 10 rows on screen, ▲/▼ when there are more): a file with dozens of subtitle tracks
+  no longer runs off the screen. **Find more subtitles…** sits right under Off, always in view; it searches every
+  subtitle service the bridge has (OpenSubtitles, RegieLive, Titrari, Subtitrari-noi, Subs.ro, Stremio add-ons).
+- **Your subtitle language by itself** (Settings → Subtitles, e.g. Romanian): the file's track in that language is
+  shown; when the file has none, the best one from the bridge's services is loaded by itself (as on the TV app).
+  A subtitle you chose for that title, or Off, always wins.
+- **Live TV**: OK opens the **channel list** (streaminc's own), ← audio menu, → subtitles menu (DVB/teletext).
+- Other apps and bridge: version 0.40.1, no other changes.
+
 ## v0.40.0 (2026-11-30): the Pi plays video with the mpv player program; app updates straight from GitHub
 
 - **Pi (`Streaminc-pi.deb`)**: streaminc restarted itself a few seconds into a movie. The video was drawn inside

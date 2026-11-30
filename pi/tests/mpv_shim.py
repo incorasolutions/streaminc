@@ -14,6 +14,8 @@ for a in sys.argv[1:]:
         files.append(a)
 for k in ("no_terminal",):
     opts.pop(k, None)
+if "scripts_append" in opts:                 # the mpv program's list option; libmpv takes the plain list
+    opts["scripts"] = opts.pop("scripts_append")
 if os.environ.get("STREAMINC_MPV_AO"):
     opts["ao"] = os.environ["STREAMINC_MPV_AO"]
 playlist = opts.pop("playlist", None)

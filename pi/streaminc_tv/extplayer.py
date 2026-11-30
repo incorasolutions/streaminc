@@ -65,7 +65,7 @@ class Player(QObject):
     def _common(self, ipc: str, conf: str, hwdec: str) -> list[str]:
         return _mpv_command() + ["--fs", "--force-window=immediate", "--no-terminal", "--idle=no", "--keep-open=no",
                 f"--input-ipc-server={ipc}", f"--input-conf={conf}", "--input-default-bindings=yes",
-                "--cursor-autohide=always", "--osc=yes", "--osd-font-size=42", "--osd-bar-h=2.5",
+                "--cursor-autohide=always",
                 # Light settings for small boxes like the Raspberry Pi (as Pi media players use): OpenGL instead of
                 # mpv's newer Vulkan output, simple scaling (mpv's "fast" profile), all cores for decoding, and drop a
                 # frame rather than fall behind. A ~/.config/mpv/mpv.conf can still change anything.
@@ -74,9 +74,9 @@ class Player(QObject):
                 "--deband=no", "--vd-lavc-threads=4", "--framedrop=vo",
                 f"--hwdec={hwdec}", "--cache=yes", "--demuxer-max-bytes=150MiB", "--network-timeout=60",
                 "--sub-auto=no", "--audio-display=no", "--screenshot-template=", "--save-position-on-quit=no",
-                "--osd-playing-msg=${media-title}", "--osd-duration=2500",
-                # mpv's bar (title, time, progress): shown by the remote's keys (no mouse on a TV), kept while paused
-                "--script-opts=osc-visibility=auto,osc-hidetimeout=3000,osc-layout=bottombar,osc-seekbarstyle=bar"]
+                "--osd-duration=2500", "--osd-font-size=40", "--osd-on-seek=no",
+                # streaminc's overlay and menus for the remote (mpv's own controls need a mouse)
+                "--osc=no", f"--scripts-append={os.path.join(HERE, 'mpv', 'streaminc.lua')}"]
 
     def _launch(self, args: list[str]) -> None:
         self.stop()
@@ -99,16 +99,18 @@ class Player(QObject):
         threading.Thread(target=self._reader, args=(proc, ipc, gen), daemon=True).start()
         self.changed.emit()
 
-    @Slot(str, float, str, str, str, str)
-    def playFile(self, url: str, start: float, title: str, alang: str, subs_json: str, hwdec: str):
+    @Slot(str, float, str, str, str, str, str)
+    def playFile(self, url: str, start: float, title: str, alang: str, slang: str, subs_json: str, hwdec: str):
         """A movie or an episode. subs_json: [[url, title, lang], ...] added (and the first selected) once it opens."""
         ipc = os.path.join(self.folder, f"mpv-{secrets.token_hex(4)}.sock")
         args = self._common(ipc, os.path.join(HERE, "mpv", "movie.conf"), hwdec or "no")
-        args += [f"--force-media-title={title}", "--osd-on-seek=msg-bar"]
+        args += [f"--force-media-title={title}"]
         if start > 1:
             args.append(f"--start={start:.1f}")
         if alang:
             args.append(f"--alang={alang}")
+        if slang:                       # the subtitle language from Settings: a matching track in the file is shown
+            args.append(f"--slang={slang}")
         self._pending_subs = [tuple(x) for x in json.loads(subs_json or "[]")]
         args.append(url)
         self._launch(args)
@@ -127,7 +129,7 @@ class Player(QObject):
         args = self._common(ipc, os.path.join(HERE, "mpv", "live.conf"), hwdec or "no")
         args += [f"--playlist={playlist}", f"--playlist-start={max(0, index)}", "--loop-playlist=inf",
                  f"--video-aspect-override={'16:9' if aspect != 'fit' else 'no'}", "--cache-secs=4",
-                 "--osd-playing-msg=${playlist-pos-1}  ${media-title}"]
+                 "--script-opts=streaminc-live=yes"]
         self._pending_subs = []
         self._launch(args)
 

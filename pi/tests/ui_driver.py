@@ -102,6 +102,12 @@ steps = [
     (1500, lambda: (check("back to details", page() == "DetailsPage", page()),
                     check("progress saved", (state()["watch"]["progress"].get("movie:604") or {}).get("p", {}).get("positionMs", 0) > 1000, state()["watch"]["progress"]),
                     shot("11-details-resume"))),
+    # Settings → Subtitles: ro. Without a chosen subtitle, the Romanian one is loaded by itself.
+    (0, lambda: (backend.setSetting("subtitleLanguages", "ro"), urllib.request.urlopen(urllib.request.Request(URL + "/api/subtitles/saved/movie/604", method="DELETE")),
+                 key(Qt.Key_Return))),                                                       # Resume
+    (5000, lambda: (check("romanian subtitle by itself", '"lang": "ro"' in player.property("tracks") and '"selected": true, "external": true' in player.property("tracks"), player.property("tracks")),
+                    shot("11b-auto-romanian"), key(Qt.Key_Escape))),
+    (1500, lambda: check("back again", page() == "DetailsPage", page())),
     (0, lambda: key(Qt.Key_Escape)),                                                         # Home
     (1500, lambda: (check("continue watching row", [r["title"] for r in rows()][:1] == ["Continue watching"], [r["title"] for r in rows()]), shot("12-home-continue"))),
     (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right), key(Qt.Key_Return))),                    # Search

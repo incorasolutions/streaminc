@@ -11,7 +11,7 @@ mkdir -p "$R/DEBIAN" "$R/usr/lib/streaminc-tv" "$R/usr/bin" "$R/usr/lib/systemd/
          "$R/usr/share/streaminc-tv" "$R/usr/share/doc/streaminc-tv" "$R/etc/sudoers.d"
 
 grep -q "VERSION = \"$VERSION\"" "$HERE/streaminc_tv/__init__.py" || { echo "streaminc_tv/__init__.py is not $VERSION" >&2; exit 1; }
-(cd "$HERE" && find streaminc_tv -type f \( -name '*.py' -o -name '*.qml' -o -name qmldir -o -name '*.conf' \) -print0 | \
+(cd "$HERE" && find streaminc_tv -type f \( -name '*.py' -o -name '*.qml' -o -name qmldir -o -name '*.conf' -o -name '*.lua' \) -print0 | \
   xargs -0 -I{} install -D -m 644 {} "$R/usr/lib/streaminc-tv/{}")
 
 cat > "$R/usr/bin/streaminc-tv" <<'SH'

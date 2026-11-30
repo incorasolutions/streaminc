@@ -14,6 +14,9 @@ FocusScope {
     property real resumeAt: 0
 
     readonly property string preferredAudio: api.setting("audioLanguage") || (app.features.audioLanguage || "")
+    // Settings → Subtitles: the language (e.g. ro) is shown by itself: the file's track, or one from the bridge.
+    readonly property string subLang: ((api.setting("subtitleLanguages") || "").split(",")[0] || "").trim()
+    property bool autoSubsDone: true
     function streamPath() { return "/stream/" + target.kind + "/" + target.id }
 
     function begin(from) {
@@ -28,7 +31,9 @@ FocusScope {
             subs.push([api.relay("/api/subtitles/file/" + encodeURIComponent(saved.id) + (saved.offset ? "?offset=" + saved.offset : "")),
                        saved.label || saved.langName || "Subtitle", saved.lang || ""])
         api.setSetting("playing", "1")
-        player.playFile(api.relay(streamPath()), from, target.title || "", api.mpvLanguages(preferredAudio), JSON.stringify(subs),
+        // A subtitle you chose (or Off) for this title always wins over the automatic one.
+        autoSubsDone = !subLang || !!(saved && (saved.off || saved.id))
+        player.playFile(api.relay(streamPath()), from, target.title || "", api.mpvLanguages(preferredAudio), api.mpvLanguages(subLang), JSON.stringify(subs),
                         api.setting("hwdec") === "on" ? "auto-safe" : "no")
         status = "Playing " + (target.title || "")
     }
@@ -40,8 +45,30 @@ FocusScope {
 
     // Menu in the player: streaminc's subtitle search. mpv stops at your place, the list opens, and playback goes on.
     StackView.onActivated: if (forSubtitles) { forSubtitles = false; begin(resumeAt) }
+    // No subtitle in your language in the file: the best one from the bridge's services, loaded by itself
+    // (like the TV app).
+    function autoSubtitle() {
+        if (autoSubsDone || !player.running || player.tracks === "[]") return
+        autoSubsDone = true
+        var subs = JSON.parse(player.tracks).filter(function (t) { return t.type === "sub" })
+        for (var i = 0; i < subs.length; i++) if (api.sameLanguage(subs[i].lang, subLang)) return
+        var t = target
+        app.get("/api/subtitles/" + t.kind + "/" + t.id + "?langs=" + encodeURIComponent(subLang + ",en"), function (r) {
+            var list = (r && r.subtitles) || []
+            for (var j = 0; j < list.length; j++) {
+                var s = list[j]
+                if (!s.limited && api.sameLanguage(s.lang, subLang) && player.running && page.target === t) {
+                    player.command(["sub-add", api.relay("/api/subtitles/file/" + encodeURIComponent(s.id)), "select", s.label || s.langName, s.lang])
+                    player.command(["show-text", "Subtitles: " + (s.langName || s.lang) + " · " + (s.label || s.provider), 3000])
+                    return
+                }
+            }
+        }, function () {})
+    }
+
     Connections {
         target: player
+        function onChanged() { if (!page.autoSubsDone) page.autoSubtitle() }
         function onAsked(what) {
             if (what === "subtitles" && player.running) { page.forSubtitles = true; page.resumeAt = Math.max(0, player.position - 2); player.stop() }
         }
