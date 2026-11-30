@@ -2,7 +2,7 @@
 Description=streaminc on the TV
 Documentation=file:///usr/share/doc/streaminc-tv/README.md
 After=systemd-user-sessions.service network-online.target sound.target
-Wants=network-online.target
+Wants=network-online.target streaminc-cec.service
 # streaminc takes the TV screen (tty1) instead of the text login.
 Conflicts=getty@tty1.service
 After=getty@tty1.service

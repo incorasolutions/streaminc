@@ -9,6 +9,14 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.44.1 (2026-11-30): the TV remote keeps working after switching TV inputs (Pi)
+
+- **Pi**: after switching the TV to another input (or its own channels) and back, the remote did nothing. The box
+  now answers the TV over HDMI-CEC like a real player: "I am the active source" when the TV shows its input again,
+  "menu active" and "on" when the TV asks (some TVs only send the remote's buttons after these answers).
+  It runs next to streaminc (`streaminc-cec`; what it answered: `journalctl -u streaminc-cec`).
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.44.0 (2026-11-30): choose a release on the Pi; whole-season search fixed; streamincOS protected system (Pi)
 
 - **Bridge: "Search failed: Sonarr unreachable:"** when choosing a release for a whole season. Sonarr asks every

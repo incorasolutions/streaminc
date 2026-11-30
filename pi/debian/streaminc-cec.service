@@ -1,0 +1,11 @@
+[Unit]
+Description=streaminc: answers the TV over HDMI-CEC (the remote keeps working after switching inputs)
+After=streaminc-tv.service
+
+[Service]
+ExecStart=/usr/lib/streaminc-tv/cec-follower
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

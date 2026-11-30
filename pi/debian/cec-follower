@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""streaminc on HDMI-CEC: answers the TV the way a real player does, so the TV remote keeps working after the TV
+was switched to another input (or its own tuner) and back. Without these answers many TVs stop sending the remote's
+buttons to the box. It listens with "cec-ctl --monitor" (v4l-utils, the kernel's CEC support) and answers with cec-ctl:
+  - "show this source" / routing to our HDMI port  -> "I am the active source"
+  - "who is the active source?" (while we are)     -> "I am the active source"
+  - "is your menu active?"                         -> "activated" (some TVs only pass keys to an active menu)
+  - "are you on?"                                  -> "on"
+"""
+import re
+import subprocess
+import sys
+import threading
+import time
+
+HEAD = re.compile(r"Received from .*\((\d+) to (\d+)\): ([A-Z_]+) \(0x[0-9a-fA-F]+\)")
+PARAM = re.compile(r"^\s+([a-z-]+): (\S+)")
+PA_EVENT = re.compile(r"PA: ([0-9a-f]\.[0-9a-f]\.[0-9a-f]\.[0-9a-f])")
+
+
+def log(*a):
+    print("streaminc CEC:", *a, flush=True)
+
+
+class Follower:
+    """The answers, kept apart from the device so they can be tested: handle() returns cec-ctl argument lists."""
+
+    def __init__(self, pa: str | None):
+        self.pa = pa
+        self.active = True                     # cec-setup announced us as the active source at start
+
+    def announce(self):
+        self.active = True
+        return [["--to", "15", "--active-source", f"phys-addr={self.pa}"]] if self.pa and self.pa != "f.f.f.f" else []
+
+    def handle(self, frm: int, to: int, msg: str, p: dict) -> list:
+        if msg == "SET_STREAM_PATH":
+            if p.get("phys-addr") == self.pa:
+                return self.announce()
+            self.active = False
+        elif msg in ("ROUTING_CHANGE", "ROUTING_INFORMATION"):
+            new = p.get("new-phys-addr") or p.get("phys-addr")
+            if new == self.pa:
+                return self.announce()
+            if new:
+                self.active = False
+        elif msg == "ACTIVE_SOURCE":
+            if p.get("phys-addr") != self.pa:
+                self.active = False            # another device took over: don't steal the TV back
+        elif msg == "REQUEST_ACTIVE_SOURCE":
+            if self.active:
+                return self.announce()
+        elif to != 15:                         # questions to us
+            if msg == "GIVE_DEVICE_POWER_STATUS":
+                return [["--to", str(frm), "--report-power-status", "pwr-state=0"]]        # on
+            if msg == "MENU_REQUEST":
+                return [["--to", str(frm), "--menu-status", "menu-state=0"]]               # activated
+        return []
+
+
+def parse(lines):
+    """Monitor output -> (from, to, message, params) for each received message, and ("PA", pa) on address changes."""
+    cur = None
+    for line in lines:
+        m = HEAD.search(line)
+        if m:
+            if cur:
+                yield cur
+            cur = (int(m.group(1)), int(m.group(2)), m.group(3), {})
+            continue
+        m = PARAM.match(line)
+        if m and cur:
+            cur[3][m.group(1)] = m.group(2)
+            continue
+        if cur:
+            yield cur
+            cur = None
+        m = PA_EVENT.search(line) if "State Change" in line else None
+        if m:
+            yield ("PA", m.group(1))
+    if cur:
+        yield cur
+
+
+def physical_address(dev: str) -> str | None:
+    try:
+        out = subprocess.run(["cec-ctl", "-d", dev], capture_output=True, text=True, timeout=5).stdout
+    except Exception:  # noqa: BLE001
+        return None
+    m = re.search(r"Physical Address\s*:\s*([0-9a-f.]+)", out)
+    return m.group(1) if m else None
+
+
+def follow(dev: str):
+    while True:
+        f = Follower(physical_address(dev))
+        log(f"{dev}: listening (physical address {f.pa})")
+        proc = subprocess.Popen(["stdbuf", "-oL", "cec-ctl", "-d", dev, "--monitor"], stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        for item in parse(proc.stdout):
+            if item[0] == "PA":
+                if item[1] != f.pa:
+                    log(f"{dev}: physical address {item[1]}")
+                f.pa = item[1]
+                continue
+            frm, to, msg, p = item
+            for args in f.handle(frm, to, msg, p):
+                log(f"{dev}: {msg} -> {' '.join(args[2:])}")
+                subprocess.run(["cec-ctl", "-d", dev, *args], capture_output=True, timeout=5)
+        proc.wait()
+        log(f"{dev}: monitor stopped; again in 5 s")
+        time.sleep(5)
+
+
+def main():
+    import glob
+    devs = sorted(glob.glob("/dev/cec[0-9]*"))
+    if not devs:
+        log("no CEC device; nothing to do")
+        return 0
+    threads = [threading.Thread(target=follow, args=(d,), daemon=True) for d in devs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
