@@ -47,8 +47,8 @@ streaminc-tv --window
 
 | TV remote (HDMI-CEC) / keyboard | in the menus | while a video plays | in Live TV |
 |---|---|---|---|
-| OK / Enter | choose | the bar (↺10 ▶ ↻10 · CC Audio ⚙ · Info Chapters); in the bar: press | the channel list |
-| arrows | move | ←/→: 10 s (in the bar: move); ↑: audio; ↓: subtitles | ↑/↓: other channels; ←: audio; →: subtitles |
+| OK / Enter | choose | opens the bar (↺10 ▶ ↻10 · CC Audio ⚙ · Info Chapters); in the bar: press | the channel list |
+| arrows | move | open the bar; in the bar: ←/→ move, ↓/↑ rows | ↑/↓: other channels; ←: audio; →: subtitles |
 | Back (Exit) / Esc | back | hide the bar / menu; else stop (your place is saved) | leave |
 | CH+ / CH− | | 10 min forward / back | other channels |
 | Menu / Info | episode: subtitles | find more subtitles (over the playing movie) | picture: 16:9 / as broadcast |

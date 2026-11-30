@@ -23,8 +23,8 @@ def test_mpv_options(tmp_path):
     assert "--volume=100" in args
     assert "--fs" in args and "--hwdec=no" in args and "--input-ipc-server=/run/x.sock" in args and "--input-conf=/conf" in args
     keys = open(os.path.join(os.path.dirname(HERE), "streaminc_tv", "mpv", "movie.conf")).read()
-    for line in ("ENTER       script-binding streaminc/ok", "ESC         quit", "LEFT        script-binding streaminc/seekback", "UP          script-binding streaminc/audio",
-                 "DOWN        script-binding streaminc/subs", "MENU        script-message streaminc subtitles"):
+    for line in ("ENTER       script-binding streaminc/ok", "ESC         quit", "LEFT        script-binding streaminc/ok", "UP          script-binding streaminc/ok",
+                 "DOWN        script-binding streaminc/ok", "MENU        script-message streaminc subtitles"):
         assert line in keys
     live = open(os.path.join(os.path.dirname(HERE), "streaminc_tv", "mpv", "live.conf")).read()
     assert "DOWN        playlist-next" in live and "ENTER       script-binding streaminc/channels" in live
@@ -96,23 +96,25 @@ p.loadfile({str(clip)!r}); p.wait_until_playing(); time.sleep(0.8)
 p.command("sub-add", {str(srt)!r}, "auto", "Test", "en"); time.sleep(0.3)
 def k(x): p.command("keypress", x); time.sleep(0.4)
 out = {{"a0": p.aid}}
-k("UP"); k("DOWN"); k("ENTER"); out["a1"] = p.aid
-k("ENTER"); k("RIGHT"); k("RIGHT"); k("RIGHT"); k("ENTER"); k("UP"); k("ENTER"); out["a2"] = p.aid   # the bar: Audio, back to 1
-k("ESC")
-k("DOWN"); k("DOWN"); k("DOWN"); k("ENTER"); out["s1"] = p.sid        # Off, Find more…, the track
-k("DOWN"); k("UP"); k("UP"); k("ENTER"); out["s2"] = p.sid                # from the track up to Off
-k("DOWN"); k("DOWN"); k("ENTER"); time.sleep(0.4); out["more"] = len(got) # Find more… is right under Off
-k("ENTER"); k("ENTER"); out["paused"] = p.pause      # OK shows the bar (focus on ▶), OK again pauses
+k("DOWN"); out["down_opens_bar"] = p.sid                     # an arrow opens the bar (not the subtitles menu)
+k("RIGHT"); k("RIGHT"); k("RIGHT"); k("ENTER")               # ▶ → ↻10 → CC → Audio: the audio menu
+k("DOWN"); k("ENTER"); out["a1"] = p.aid                     # its second track
+k("ENTER"); k("UP"); k("ENTER"); out["a2"] = p.aid           # Audio again: back to the first
+k("LEFT"); k("ENTER")                                        # CC: Off, Find more…, Test
+k("DOWN"); k("DOWN"); k("ENTER"); out["s1"] = p.sid
+k("ENTER"); k("UP"); k("UP"); k("ENTER"); out["s2"] = p.sid  # from Test up to Off
+k("ENTER"); k("DOWN"); k("ENTER"); time.sleep(0.4); out["more"] = len(got)   # Find more subtitles…
+k("LEFT"); k("LEFT"); k("ENTER"); out["paused"] = p.pause    # ▶
 k("ENTER"); out["playing"] = not p.pause
 print(json.dumps(out)); p.terminate()
 ''')
     r = subprocess.run(["xvfb-run", "-a", sys.executable, str(script)], capture_output=True, text=True, timeout=60)
     out = json.loads(r.stdout.strip().splitlines()[-1])
-    assert out["a0"] == 1 and out["a1"] == 2, out            # audio menu: picked the next track
-    assert out["a2"] == 1, out                               # in the bar: Audio → menu keys win over the bar's
+    assert out["down_opens_bar"] is False, out               # ↓ opened the bar, no subtitle switched on
+    assert out["a0"] == 1 and out["a1"] == 2 and out["a2"] == 1, out   # the bar's Audio menu
     assert out["s1"] == 1 and out["s2"] is False, out        # subtitles menu: on, then Off
     assert out["more"] == 1, out                             # "Find more subtitles…" asks streaminc
-    assert out["paused"] and out["playing"], out             # OK, then OK on ▶ pauses and plays
+    assert out["paused"] and out["playing"], out             # ▶ in the bar pauses and plays
 
 
 def test_full_volume_is_set_before_playing(tmp_path, monkeypatch):

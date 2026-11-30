@@ -9,6 +9,14 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.40.3 (2026-11-30): the Pi's bar opens with any arrow (Pi only)
+
+- **Pi**: any arrow (or OK) now opens the player bar with the focus on ▶; while it is up ←/→ move between
+  ↺10 ▶ ↻10 CC Audio ⚙, ↓/↑ go to Info/Chapters and back, OK presses, Back hides it. Before, the arrows only did
+  their old jobs (audio, subtitles, jumping) unless OK was pressed first, so the bar's buttons couldn't be reached.
+  Jumping: ↺10/↻10 in the bar, or ⏪/⏩ on the remote.
+- Only the Pi package changes (0.40.3); the other apps and the bridge stay 0.40.1.
+
 ## v0.40.2 (2026-11-30): the Pi's player bar, subtitles found inside the player, full volume (Pi only)
 
 - **Pi: a new player bar**, like big streaming apps: year, title, a thin progress line with a marker, elapsed time,

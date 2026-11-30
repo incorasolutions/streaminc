@@ -1,8 +1,8 @@
 -- streaminc inside mpv: the player's bar and menus, made for a TV remote (no mouse).
 --
--- Movies and episodes: OK shows the bar (year, title, progress, time, ↺10 ▶ ↻10 · CC Audio ⚙ · Info Chapters).
--- In the bar ←/→ move, OK presses, ↓/↑ switch between the controls and Info/Chapters, Back hides it.
--- Without the bar ←/→ jump 10 s and show it briefly. Menus: ↑/↓ move, OK choose, Back close.
+-- Movies and episodes: OK or any arrow shows the bar (year, title, progress, time, ↺10 ▶ ↻10 · CC Audio ⚙ ·
+-- Info Chapters), with the focus on ▶. In the bar ←/→ move, OK presses, ↓/↑ switch between the controls and
+-- Info/Chapters, Back hides it. Menus: ↑/↓ move, OK choose, Back close.
 -- Live TV keeps a simple bar (channel, OK = channel list, ← audio, → subtitles).
 local mp = require "mp"
 local assdraw = require "mp.assdraw"
