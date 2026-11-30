@@ -62,6 +62,13 @@ def key(k, n=1):
         QTest.keyClick(win, k)
 
 
+def details_end_y():
+    """Where the last line of a title page's Details ends on the screen."""
+    pg = nav.property("currentItem")
+    end = pg.findChild(QObject, "detailsEnd")
+    return end.mapToItem(pg, 0, 0).y() if end is not None else 99999
+
+
 def var(v):
     return v.toVariant() if hasattr(v, "toVariant") else v
 
@@ -166,7 +173,8 @@ steps = [
                     check("reviews", len(var(nav.property("currentItem").property("reviewList"))) == 1, ""),
                     key(Qt.Key_Down, 2))),
     (800, lambda: (shot("24-cast-and-crew"), key(Qt.Key_Down, 3))),
-    (800, lambda: shot("25-more-rows")),
+    (800, lambda: (shot("25-more-rows"), key(Qt.Key_Down, 6))),                               # down to Reviews: the page's end
+    (900, lambda: (shot("26-details-end"), check("details at the bottom fully visible", details_end_y() + 40 <= 1080, details_end_y()))),
     (800, lambda: app.quit()),
 ]
 

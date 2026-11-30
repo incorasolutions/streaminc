@@ -2,7 +2,8 @@
 # Builds streamincOS-<version>.img.xz: Raspberry Pi OS Lite (64-bit, Debian 13) with streaminc set up, ready to
 # flash with Raspberry Pi Imager onto an SD card or an SSD.
 #
-#   sudo pi/image/build-image.sh <version> <Streaminc-pi-X.Y.Z.deb> [output folder]
+#   sudo pi/image/build-image.sh <streamincOS version> <Streaminc-pi-X.Y.Z.deb> [output folder]
+#   (streamincOS has its own version, e.g. 1.0.0; the streaminc app inside keeps its own, e.g. 0.45.1)
 #
 # Runs on Linux as root: on an arm64 machine (a Pi) as it is, on a PC with qemu-user-static (arm64 emulation).
 # Needs: curl xz-utils fdisk e2fsprogs dosfstools mtools util-linux.
@@ -136,8 +137,8 @@ grep -q "LABEL=streamincdata" "$R/etc/fstab" || \
   printf 'LABEL=streamincdata  /var/lib/streaminc  ext4  defaults,noatime,nofail  0  2\n' >> "$R/etc/fstab"
 echo streamincos > "$R/etc/hostname"
 sed -i 's/\braspberrypi\b/streamincos/g' "$R/etc/hosts"
-printf 'streamincOS %s\nbased on %s\nbuilt %s\n' "$VERSION" "$(basename "$(cat base.url 2>/dev/null || echo ?)")" \
-  "$(date -u +%Y-%m-%d)" > "$R/etc/streamincos-release"
+printf 'streamincOS %s\nstreaminc %s\nbased on %s\nbuilt %s\n' "$VERSION" "$(dpkg-deb -f "$DEB" Version)" \
+  "$(basename "$(cat base.url 2>/dev/null || echo ?)")" "$(date -u +%Y-%m-%d)" > "$R/etc/streamincos-release"
 
 # Leave nothing of the build behind
 rm -f "$R/etc/apt/apt.conf.d/00streamincos-build" "$R/tmp/streamincos-build-ca.crt" "$R/tmp/streaminc-tv.deb" "$R/usr/sbin/policy-rc.d"

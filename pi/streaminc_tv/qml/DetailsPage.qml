@@ -168,9 +168,10 @@ FocusScope {
     Flickable {
         id: scroller
         anchors.fill: parent
-        contentHeight: body.height + 120
+        contentHeight: body.height + 260
         interactive: false
         Behavior on contentY { NumberAnimation { duration: 200 } }
+        function toEnd() { contentY = Math.max(0, contentHeight - height) }   // the details at the bottom, all of them
         function show(item) {
             var y = item.mapToItem(body, 0, 0).y
             if (y + item.height + 80 > contentY + height) contentY = Math.min(contentHeight - height, y + item.height + 80 - height)
@@ -324,7 +325,7 @@ FocusScope {
                 Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("PersonPage.qml", { personId: model[currentIndex].id }); e.accepted = true } }
                 Keys.onUpPressed: { if (episodes.visible) episodes.forceActiveFocus(); else if (seasonsRow.visible) seasonsRow.forceActiveFocus(); else buttons.focusFirst() }
                 Keys.onDownPressed: page.stepRows(-1, 1)
-                onActiveFocusChanged: if (activeFocus) scroller.show(cast)
+                onActiveFocusChanged: if (activeFocus) { if (page.rows.length === 0 && !reviews.visible) scroller.toEnd(); else scroller.show(cast) }
             }
             // Trailers & extras, More like this, More from this cast & crew, the studio, the lead actor, the director
             Repeater {
@@ -342,7 +343,7 @@ FocusScope {
                     }
                     Keys.onUpPressed: page.stepRows(index, -1)
                     Keys.onDownPressed: page.stepRows(index, 1)
-                    onActiveFocusChanged: if (activeFocus) scroller.show(mr)
+                    onActiveFocusChanged: if (activeFocus) { if (index === page.rows.length - 1 && !reviews.visible) scroller.toEnd(); else scroller.show(mr) }
                 }
             }
             // Reviews (TMDB) and the details
@@ -368,7 +369,7 @@ FocusScope {
                 }
                 Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("ReviewPage.qml", { review: model[currentIndex], title: page.d ? page.d.title : "" }); e.accepted = true } }
                 Keys.onUpPressed: page.stepRows(page.rows.length, -1)
-                onActiveFocusChanged: if (activeFocus) scroller.show(detailsPanel)
+                onActiveFocusChanged: if (activeFocus) scroller.toEnd()
             }
             Column {
                 id: detailsPanel
@@ -376,6 +377,7 @@ FocusScope {
                 spacing: 8
                 Text { text: "Details"; color: Theme.textBody; font.pixelSize: 32; font.weight: Font.DemiBold }
                 Repeater {
+                    id: factRows
                     model: page.facts()
                     Row {
                         spacing: 20
@@ -383,6 +385,7 @@ FocusScope {
                         Text { width: 1200; text: modelData[1]; color: Theme.textBody; font.pixelSize: 24; wrapMode: Text.Wrap }
                     }
                 }
+                Item { objectName: "detailsEnd"; width: 1; height: 1 }      // the last line's end (tests)
             }
         }
     }

@@ -9,6 +9,14 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.45.1 (2026-11-30): a title's Details fully visible at the end of the page (Pi)
+
+- **Pi**: the Details at the bottom of a movie or series page (released, studio, IMDb…) were cut off. On the last
+  row (or Reviews) the page now scrolls to its end, with room under the details.
+- `pi/image/build-image.sh` writes the streaminc version into the image too (`/etc/streamincos-release`);
+  streamincOS has its own version (the first image is **streamincOS 1.0.0**).
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.45.0 (2026-11-30): Music, What to watch, trailers and the rows after Cast & crew (Pi)
 
 - **Music on the Pi**, like the other apps: your library (Shuffle all, Search, Artists, albums, your playlists),

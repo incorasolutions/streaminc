@@ -41,9 +41,9 @@ of it while a video plays (the way Pi media players play video).
 - **Switch profile, Restart streaminc, Restart / Turn off the box**: the button at the top right (→ past Settings,
   or Menu).
 
-## The easy way: flash streamincOS (phase 3, the image file is coming)
+## The easy way: flash streamincOS 1.0 (phase 3)
 
-`streamincOS-<version>.img.xz` is Raspberry Pi OS Lite (64-bit, Debian 13) with streaminc already set up
+`streamincOS-1.0.0.img.xz` is Raspberry Pi OS Lite (64-bit, Debian 13) with streaminc already set up
 (everything `streamincos setup` below does), plus a **protected system** like LibreELEC.
 
 1. Raspberry Pi Imager → *Choose OS* → **Use custom** → pick `streamincOS-<version>.img.xz` → your SD card or SSD.
@@ -67,7 +67,7 @@ and gone at the next start, so a power cut can't damage it. streaminc's settings
 Build the image yourself (Linux, as root; on a PC also `qemu-user-static`):
 
 ```bash
-sudo pi/image/build-image.sh 0.44.0 android/Streaminc-pi.deb ./out
+sudo pi/image/build-image.sh 1.0.0 android/Streaminc-pi.deb ./out
 ```
 
 ## Install on your own Raspberry Pi OS (Raspberry Pi OS Lite 64-bit, "trixie", or Debian 13+)
