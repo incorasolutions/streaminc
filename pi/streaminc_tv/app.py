@@ -1,5 +1,5 @@
-"""Start streaminc on the box: full screen on the TV (eglfs, straight on the GPU, no desktop), or in a window with
---window (for trying it on a PC)."""
+"""Start streaminc on the box: full screen on the TV inside the `cage` kiosk display server (the service does that;
+mpv opens on top of it for video), or in a window with --window (for trying it on a PC)."""
 from __future__ import annotations
 
 import argparse
@@ -37,10 +37,11 @@ def _kms_config() -> None:
     os.environ["QT_QPA_EGLFS_KMS_CONFIG"] = path
 
 
-def load(engine, backend):
-    """Main.qml with `api` (the backend) and `app` (navigation + bridge calls) visible to every screen."""
+def load(engine, backend, player=None):
+    """Main.qml with `api` (the backend), `player` (mpv) and `app` (navigation + bridge calls) for every screen."""
     from PySide6.QtCore import QObject, QUrl
     engine.rootContext().setContextProperty("api", backend)
+    engine.rootContext().setContextProperty("player", player)
     engine.load(QUrl.fromLocalFile(os.path.join(os.path.dirname(__file__), "qml", "Main.qml")))
     if not engine.rootObjects():
         return None
@@ -51,27 +52,40 @@ def load(engine, backend):
 
 def main(argv: list[str] | None = None) -> int:
     import faulthandler
-    faulthandler.enable(all_threads=True)       # a crash prints where it happened (journalctl -u streaminc-tv)
+    from .store import folder as _folder
+    # The log (and where a crash happened) also goes to a file: on the TV box the app runs in its own login session,
+    # so its output is filed under the streaminc user, not the service (journalctl -b _UID=$(id -u streaminc)).
+    try:
+        if sys.stderr.isatty():                 # started by hand in a terminal: keep the output there
+            raise OSError
+        _logf = open(os.path.join(_folder(), "streaminc.log"), "a", buffering=1)
+        if _logf.tell() > 2_000_000:
+            _logf.truncate(0)
+        os.dup2(_logf.fileno(), 2)
+        sys.stderr = os.fdopen(2, "w", buffering=1)
+    except OSError:
+        pass
+    faulthandler.enable(all_threads=True)       # a crash prints where it happened
     ap = argparse.ArgumentParser(prog="streaminc-tv")
     ap.add_argument("--window", action="store_true", help="run in a window (not full screen)")
     ap.add_argument("--name", help="this box's name on the bridge (default: from the host name)")
     args = ap.parse_args(argv)
 
-    # mpv draws inside Qt Quick: OpenGL, and one render thread (mpv and Qt's threaded loop don't mix well).
-    os.environ.setdefault("QSG_RENDER_LOOP", "basic")
     os.environ["QT_QPA_PLATFORMTHEME"] = ""          # streaminc has its own look (no desktop theme, no qt6ct warnings)
-    if not args.window and not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+    if os.environ.get("WAYLAND_DISPLAY"):
+        os.environ.setdefault("QT_QPA_PLATFORM", "wayland")
+        os.environ.setdefault("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
+    elif not args.window and not os.environ.get("DISPLAY"):
+        # No display server: Qt alone on the screen (video then can't open on top; the service uses cage).
         os.environ.setdefault("QT_QPA_PLATFORM", "eglfs")
         os.environ.setdefault("QT_QPA_EGLFS_HIDECURSOR", "1")
         os.environ.setdefault("QT_QPA_EGLFS_ALWAYS_SET_MODE", "1")
         _kms_config()
 
-    from PySide6.QtCore import QObject, QTimer
+    from PySide6.QtCore import QTimer
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlApplicationEngine
-    from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
 
-    QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.OpenGL)
     app = QGuiApplication(sys.argv[:1])
     app.setApplicationName("streaminc")
     app.setOrganizationName("streaminc")
@@ -80,19 +94,11 @@ def main(argv: list[str] | None = None) -> int:
     font.setStyleHint(QFont.SansSerif)
     app.setFont(font)
 
-    # A crash while a video played (the Pi's hardware decoder or graphics driver): next time, play with the
-    # processor only, and say so. Settings → Hardware video decoding turns it back on.
-    from .store import Store as _Store
-    _st = _Store()
-    crashed_playing = bool(_st.get("ui.playing"))
-    if crashed_playing:
-        _st.set(**{"ui.playing": "", "ui.hwdec": "no", "ui.crashNotice": "1"})
-    if not os.environ.get("STREAMINC_HWDEC") and _st.get("ui.hwdec") == "no":
-        os.environ["STREAMINC_HWDEC"] = "no"
     from . import keys
     remote = keys.install(app)                # the TV remote's OK / Back / CH± even when Qt doesn't know them  # noqa: F841
-    from . import player  # noqa: F401  (registers MpvVideo for QML)
     from .backend import Backend
+    from .extplayer import Player
+    from .store import folder
     from .bridge import Bridge
     from .relay import Relay
     from .store import Store
@@ -100,9 +106,10 @@ def main(argv: list[str] | None = None) -> int:
     bridge = Bridge(Store())
     relay = Relay(bridge)
     backend = Backend(bridge, args.name)
+    player = Player(os.environ.get("XDG_RUNTIME_DIR") or folder())
 
     engine = QQmlApplicationEngine()
-    win = load(engine, backend)
+    win = load(engine, backend, player)
     if win is None:
         return 1
     if not args.window:
@@ -114,14 +121,11 @@ def main(argv: list[str] | None = None) -> int:
     tick.start(500)
     tick.timeout.connect(lambda: None)
     code = app.exec()
-    bridge.store.set(**{"ui.playing": ""})     # a normal stop (restart, update, shutdown) isn't a crash
-    video = win.findChild(QObject, "video")
-    if video is not None:
-        video.release()                         # mpv stops calling back before anything is freed
+    player.stop()
     relay.stop()
     sys.stdout.flush()
     sys.stderr.flush()
-    os._exit(code)                              # no teardown races between Qt, mpv and Python at exit
+    os._exit(code)                              # no teardown races between Qt and Python threads at exit
 
 
 if __name__ == "__main__":

@@ -11,16 +11,15 @@ os.environ.setdefault("QSG_RENDER_LOOP", "basic")
 from PySide6.QtCore import QObject, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
-from PySide6.QtQuick import QQuickWindow, QSGRendererInterface  # noqa: E402
+import PySide6.QtQuick  # noqa: E402,F401  (the tests read Qt Quick items from Python)
 from PySide6.QtTest import QTest  # noqa: E402
 
 URL, OUT = sys.argv[1], sys.argv[2]
 sys.stderr = open(os.path.join(OUT, "log.txt"), "w", buffering=1)
-QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.OpenGL)
 app = QGuiApplication(sys.argv[:1])
 
-from streaminc_tv import player  # noqa: E402,F401
 from streaminc_tv.backend import Backend  # noqa: E402
+from streaminc_tv.extplayer import Player  # noqa: E402
 from streaminc_tv.bridge import Bridge  # noqa: E402
 from streaminc_tv.relay import Relay  # noqa: E402
 from streaminc_tv.store import Store  # noqa: E402
@@ -30,13 +29,15 @@ store.set(bridgeUrl=URL, apiKey="k")
 bridge = Bridge(store)
 relay = Relay(bridge)
 backend = Backend(bridge, "Test box")
+player = Player(OUT)
 engine = QQmlApplicationEngine()
 errors = []
 engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
 from streaminc_tv.app import load  # noqa: E402
-win = load(engine, backend)
+win = load(engine, backend, player)
 nav = win.findChild(QObject, "nav")
 checks = []
+marks = {}
 
 
 def page():
@@ -70,7 +71,7 @@ def rows():
 
 
 def video():
-    return win.findChild(QObject, "video")
+    return player
 
 
 steps = [
@@ -85,15 +86,18 @@ steps = [
     (1500, lambda: (check("main after PIN", page() == "HomePage" and not backend.profileKids, backend.profileName), shot("05-home"))),
     (0, lambda: key(Qt.Key_Return)),                                                         # first row, first item: Wanted (recently added)
     (1500, lambda: (check("details", page() == "DetailsPage", page()), shot("06-details"))),
-    (0, lambda: key(Qt.Key_Return)),                                                         # Play
-    (3500, lambda: (check("player", page() == "PlayerPage", page()), check("plays", video() and video().property("position") > 0.5, video() and video().property("position")),
-                    check("russian audio picked", '"lang": "rus", "title": "", "codec": "aac", "selected": true' in (video().property("tracks") if video() else ""), video() and video().property("tracks")),
-                    shot("07-player"))),
-    (0, lambda: key(Qt.Key_Up)),
-    (600, lambda: (shot("08-audio-subs"), key(Qt.Key_Right), key(Qt.Key_Up, 3), key(Qt.Key_Down, 5), key(Qt.Key_Return))),   # Find subtitles…
-    (1500, lambda: (shot("09-subtitle-search"), key(Qt.Key_Return))),
-    (1500, lambda: (check("subtitle saved", (state()["saved_sub"] or {}).get("id") == "os:1", state()["saved_sub"]),
-                    check("subtitle track added", '"type": "sub"' in video().property("tracks"), (video().property("tracks"), video()._loaded, video()._subs_waiting)), shot("10-with-subtitle"))),
+    (0, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                    # Subtitles
+    (1500, lambda: (check("subtitles page", page() == "SubtitlesPage", page()), shot("08-subtitles"), key(Qt.Key_Down), key(Qt.Key_Return))),
+    (1200, lambda: (check("subtitle saved", (state()["saved_sub"] or {}).get("id") == "os:1", state()["saved_sub"]),
+                    check("back on details", page() == "DetailsPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),   # Play
+    (4000, lambda: (check("player", page() == "PlayerPage", page()), check("plays", player.property("position") > 0.5, player.property("position")),
+                    check("russian audio picked", '"lang": "rus", "title": "", "selected": true' in player.property("tracks"), player.property("tracks")),
+                    check("subtitle track added", '"type": "sub"' in player.property("tracks"), player.property("tracks")),
+                    shot("09-playing"))),
+    (0, lambda: (marks.update(pos=player.property("position")), player.command(["script-message", "streaminc", "subtitles"]))),   # Menu in mpv
+    (2500, lambda: (check("subtitles mid-movie", page() == "SubtitlesPage" and not player.property("running"), page()), key(Qt.Key_Down), key(Qt.Key_Return))),
+    (4000, lambda: (check("plays on after subtitles", page() == "PlayerPage" and player.property("running") and player.property("position") >= marks["pos"] - 3,
+                          (page(), player.property("position"), marks["pos"])))),
     (0, lambda: key(Qt.Key_Escape)),
     (1500, lambda: (check("back to details", page() == "DetailsPage", page()),
                     check("progress saved", (state()["watch"]["progress"].get("movie:604") or {}).get("p", {}).get("positionMs", 0) > 1000, state()["watch"]["progress"]),
@@ -110,9 +114,10 @@ steps = [
     (0, lambda: (key(Qt.Key_Escape), key(Qt.Key_Escape))),
     (1000, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 2), key(Qt.Key_Return))),               # Live TV
     (1500, lambda: (check("live", page() == "LivePage", page()), shot("16-live"), key(Qt.Key_Return))),
-    (3000, lambda: (check("live player", page() == "LivePlayerPage", page()), check("live plays", video() and video().property("position") > 0.3, video() and video().property("position")),
-                    shot("17-live-player"), key(Qt.Key_Down))),
-    (2500, lambda: (check("channel down", backend.setting("liveChannel") == "c2", backend.setting("liveChannel")), key(Qt.Key_Escape), key(Qt.Key_Escape))),
+    (3500, lambda: (check("live player", page() == "LivePlayerPage", page()), check("live plays", player.property("position") > 0.3, player.property("position")),
+                    shot("17-live-player"), player.command(["playlist-next"]))),
+    (3000, lambda: (check("channel down", backend.setting("liveChannel") == "c2", backend.setting("liveChannel")), key(Qt.Key_Escape))),
+    (1500, lambda: (check("back from live", page() == "LivePage" and not player.property("running"), page()), key(Qt.Key_Escape))),
     (800, lambda: app.quit()),
 ]
 
@@ -134,6 +139,7 @@ def run(i=0):
 run()
 QTimer.singleShot(90000, app.quit)
 app.exec()
+player.stop()
 relay.stop()
 report = {"checks": checks, "qmlWarnings": errors}
 print(json.dumps(report, indent=1))

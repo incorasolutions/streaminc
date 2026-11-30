@@ -103,6 +103,9 @@ class Settings:
     # 5 minutes; {ip} is replaced by your home's public address. Leave empty when your router already updates it.
     ddns_update_url: str = field(default_factory=lambda: _env("DDNS_UPDATE_URL"))
 
+    # App updates from GitHub Releases ("owner/repo"; empty = only the apps that came with the bridge).
+    app_updates_repo: str = field(default_factory=lambda: _env("APP_UPDATES_REPO", "incorasolutions/streaminc"))
+
     # Download quality limit for every source: 720-1080 (default), max1080, 1080, 720 or any.
     quality_range: str = field(default_factory=lambda: _env("QUALITY_RANGE", "720-1080"))
     # Preferred audio language (e.g. "ru" for Russian dubbed): releases that contain it are chosen first. "" = none.
@@ -169,6 +172,7 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "ddns_update_url": ("DDNS_UPDATE_URL", "secret"),
     "quality_range": ("QUALITY_RANGE", "str"),
     "audio_language": ("AUDIO_LANGUAGE", "str"),
+    "app_updates_repo": ("APP_UPDATES_REPO", "str"),
 }
 
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/config/settings.json")

@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
-import Streaminc
 
 // streaminc on the TV box: everything is drawn for 1920×1080 and scaled to the screen.
 Window {
@@ -73,10 +72,6 @@ Window {
         }
         function connected(h) {
             health = h
-            if (api.setting("crashNotice")) {
-                api.setSetting("crashNotice", "")
-                toast("Video stopped unexpectedly last time: hardware video decoding is now off (Settings).")
-            }
             handle(api.checkUpdate(), function (u) { if (u.available) toast("streaminc " + u.version + " is ready: Settings → Update") }, function () {})
             get("/api/profiles", function (p) {
                 nav.clear()
@@ -84,10 +79,6 @@ Window {
                 else push("HomePage.qml")
             }, function () { nav.clear(); push("HomePage.qml") })
         }
-
-        // The one video player of the app (movies, episodes, Live TV): made once, shown behind the player screens.
-        property alias video: theVideo
-        MpvVideo { id: theVideo; objectName: "video"; anchors.fill: parent; visible: false }
 
         StackView {
             id: nav

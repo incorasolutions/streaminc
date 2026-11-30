@@ -4,8 +4,10 @@ streaminc for a **Raspberry Pi** (or any Debian box) plugged into the TV: it boo
 the TV remote drives it over HDMI (CEC). It's the same streaminc as on your TV, phone, tablet and PCs: same bridge,
 same profiles, and Continue watching / Watched carry over between devices.
 
-**No Java.** It's Python + Qt Quick (PySide6) and the mpv player, all from Debian's own packages, so `apt`
-keeps them, and the rest of the system, up to date with Debian's security updates.
+**No Java.** It's Python + Qt Quick (PySide6) for the menus and the **mpv** player program for video, all from
+Debian's own packages, so `apt` keeps them, and the rest of the system, up to date with Debian's security updates.
+On the TV both run inside **cage**, a small kiosk display server: streaminc full screen, and mpv full screen on top
+of it while a video plays (the way Pi media players play video).
 
 ## What it does
 
@@ -17,8 +19,10 @@ keeps them, and the rest of the system, up to date with Debian's security update
 - **Movie and series pages** with Cast & crew (actor pages), seasons and episodes.
 - **Play / Resume / Download & play:** downloads start through the bridge (never a second copy of something
   already on the server or downloading) and playback starts by itself once it's ready.
-- **Player (mpv):** your preferred dub is chosen automatically (Settings, or the bridge's household language), audio
-  tracks, subtitles (the file's own, or downloaded through the bridge and remembered), next episode.
+- **Player (mpv):** your preferred dub is chosen automatically (Settings, or the bridge's household language);
+  ↑ in the player: audio tracks, ↓: subtitles; the subtitle you choose (movie page → **Subtitles**, or **Menu** on
+  an episode) is found and kept by the bridge; next episode. Video is decoded by the processor (H.264 and HEVC up
+  to 1080p on a Pi 5; Settings → Hardware video decoding uses the Pi's decoder).
 - **Live TV:** channels with now / next, CH+/CH− and the number keys, 16:9 picture by default (per channel:
   16:9, Zoom, As broadcast).
 - **Updates** come from your bridge (Settings → Update), installed by apt.
@@ -41,16 +45,14 @@ streaminc-tv --window
 
 ## The remote
 
-| TV remote (HDMI-CEC) / keyboard | streaminc |
-|---|---|
-| arrows | move |
-| OK / Enter | choose; in the player: pause / play |
-| Back (Exit) / Esc | back; in the player: stop (where you were is saved) |
-| ← / → in the player | 10 s back / forward (hold: 30 s) |
-| ↑ or Menu in the player | audio & subtitles |
-| CH+ / CH−, ↑ / ↓ in Live TV | other channels; digits: a channel number |
-| OK in Live TV | channel list; Menu / Info / → : picture (16:9 · Zoom · As broadcast) |
-| play / pause / stop, ⏪ ⏩ | as expected |
+| TV remote (HDMI-CEC) / keyboard | in the menus | while a video plays | in Live TV |
+|---|---|---|---|
+| arrows | move | ←/→: 10 s back/forward; ↑: next audio track; ↓: next subtitle (or off) | ↑/↓: other channels; ←: audio; →: subtitles |
+| OK / Enter | choose | pause / play | the channel list |
+| Back (Exit) / Esc | back | stop (where you were is saved) | leave |
+| CH+ / CH− | | 10 min forward / back | other channels |
+| Menu / Info | episode: subtitles | find subtitles (playback goes on after) | picture: 16:9 / as broadcast |
+| ⏯ ⏪ ⏩ ⏹ | | pause, 30 s back/forward, stop | |
 
 CEC uses the kernel's own HDMI-CEC support (like LibreELEC, no libcec): at start streaminc introduces itself to
 the TV as **streaminc**, asks the TV to switch to it, and loads its keymap
@@ -62,8 +64,11 @@ turn it on. A USB or Bluetooth remote/keyboard works as well.
 - This box's settings, its key and its certificate are in `/var/lib/streaminc` (only the `streaminc` user can
   read them). Removing or even purging the package keeps them.
 - "Unpair this box" in Settings forgets the bridge **on this box only**; nothing on the server is touched.
-- Logs: `journalctl -u streaminc-tv`. Restart: `sudo systemctl restart streaminc-tv`.
+- Logs: `/var/lib/streaminc/streaminc.log` (`sudo tail -100 /var/lib/streaminc/streaminc.log`); start/stop events:
+  `journalctl -u streaminc-tv`. Restart: `sudo systemctl restart streaminc-tv`.
   Back to the text login: `sudo systemctl disable --now streaminc-tv`.
+- On a Raspberry Pi the install sets the screen to 1080p (like LibreELEC; smooth on 4K TVs, the TV upscales):
+  `video=HDMI-A-1:1920x1080@60` is added once to `/boot/firmware/cmdline.txt` (backup next to it); reboot once.
 - Coming next: a script that turns a fresh Pi into streamincOS (read-only system, quiet boot), then a ready
   `streamincOS.img` to flash.
 

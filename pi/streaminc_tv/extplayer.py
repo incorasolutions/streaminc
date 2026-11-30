@@ -1,0 +1,246 @@
+"""The video player: mpv as its own program, full screen on top of streaminc (on the TV box both run inside the
+`cage` kiosk display server). Video never goes through streaminc's own picture, the way LibreELEC/Kodi and the Pi's
+own media players work. streaminc drives mpv over its control socket (resume, preferred dub, subtitles, progress,
+next episode); the TV remote goes to mpv while it plays (keys in mpv/movie.conf and mpv/live.conf)."""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from PySide6.QtCore import Property, QObject, Signal, Slot
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _mpv_command() -> list[str]:
+    """The mpv program (STREAMINC_MPV may give another command, e.g. in tests)."""
+    if os.environ.get("STREAMINC_MPV"):
+        return shlex.split(os.environ["STREAMINC_MPV"])
+    return [shutil.which("mpv") or "mpv"]
+
+
+class Player(QObject):
+    """One mpv at a time. finished(reason, position, duration): reason 'eof' (the end), 'quit' (Back / stopped),
+    'error' (couldn't play)."""
+    finished = Signal(str, float, float)
+    asked = Signal(str)            # a key in mpv asked streaminc for something ("subtitles")
+    changed = Signal()
+    _ipc_event = Signal(str)
+
+    def __init__(self, folder: str | None = None):
+        super().__init__()
+        self.folder = folder or tempfile.gettempdir()
+        self._proc: subprocess.Popen | None = None
+        self._sock: socket.socket | None = None
+        self._sock_lock = threading.Lock()
+        self._pending_subs: list[tuple[str, str, str]] = []
+        self._position = 0.0
+        self._duration = 0.0
+        self._tracks = "[]"
+        self._playlist_pos = -1
+        self._end_reason = ""
+        self._ipc_event.connect(self._on_event)
+        self._req = 0
+        self._gen = 0             # which mpv run an event belongs to (a closed earlier run is ignored)
+
+    # ---------------------------------------------------------------- state for the screens
+
+    position = Property(float, lambda s: s._position, notify=changed)
+    duration = Property(float, lambda s: s._duration, notify=changed)
+    tracks = Property(str, lambda s: s._tracks, notify=changed)
+    playlistPos = Property(int, lambda s: s._playlist_pos, notify=changed)
+    running = Property(bool, lambda s: s._proc is not None and s._proc.poll() is None, notify=changed)
+
+    # ---------------------------------------------------------------- starting
+
+    def _common(self, ipc: str, conf: str, hwdec: str) -> list[str]:
+        return _mpv_command() + ["--fs", "--force-window=immediate", "--no-terminal", "--idle=no", "--keep-open=no",
+                f"--input-ipc-server={ipc}", f"--input-conf={conf}", "--input-default-bindings=yes",
+                "--cursor-autohide=always", "--osc=yes", "--osd-font-size=42", "--osd-bar-h=2.5",
+                # Light settings for small boxes like the Raspberry Pi (as Pi media players use): OpenGL instead of
+                # mpv's newer Vulkan output, simple scaling (mpv's "fast" profile), all cores for decoding, and drop a
+                # frame rather than fall behind. A ~/.config/mpv/mpv.conf can still change anything.
+                "--vo=gpu,", "--gpu-api=opengl", "--scale=bilinear", "--dscale=bilinear", "--cscale=bilinear",
+                "--dither=no", "--correct-downscaling=no", "--linear-downscaling=no", "--sigmoid-upscaling=no",
+                "--deband=no", "--vd-lavc-threads=4", "--framedrop=vo",
+                f"--hwdec={hwdec}", "--cache=yes", "--demuxer-max-bytes=150MiB", "--network-timeout=60",
+                "--sub-auto=no", "--audio-display=no", "--screenshot-template=", "--save-position-on-quit=no",
+                "--osd-playing-msg=${media-title}", "--osd-duration=2500",
+                # mpv's bar (title, time, progress): shown by the remote's keys (no mouse on a TV), kept while paused
+                "--script-opts=osc-visibility=auto,osc-hidetimeout=3000,osc-layout=bottombar,osc-seekbarstyle=bar"]
+
+    def _launch(self, args: list[str]) -> None:
+        self.stop()
+        self._position = self._duration = 0.0
+        self._tracks = "[]"
+        self._end_reason = ""
+        self._playlist_pos = -1
+        self._gen += 1
+        gen = self._gen
+        env = dict(os.environ)
+        env.pop("QT_QPA_PLATFORM", None)
+        try:
+            self._proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=sys.stderr, env=env)
+        except OSError as e:
+            print(f"mpv didn't start: {e}", file=sys.stderr, flush=True)
+            self.finished.emit("error", 0.0, 0.0)
+            return
+        proc = self._proc
+        ipc = args[[i for i, a in enumerate(args) if a.startswith("--input-ipc-server=")][0]].split("=", 1)[1]
+        threading.Thread(target=self._reader, args=(proc, ipc, gen), daemon=True).start()
+        self.changed.emit()
+
+    @Slot(str, float, str, str, str, str)
+    def playFile(self, url: str, start: float, title: str, alang: str, subs_json: str, hwdec: str):
+        """A movie or an episode. subs_json: [[url, title, lang], ...] added (and the first selected) once it opens."""
+        ipc = os.path.join(self.folder, f"mpv-{secrets.token_hex(4)}.sock")
+        args = self._common(ipc, os.path.join(HERE, "mpv", "movie.conf"), hwdec or "no")
+        args += [f"--force-media-title={title}", "--osd-on-seek=msg-bar"]
+        if start > 1:
+            args.append(f"--start={start:.1f}")
+        if alang:
+            args.append(f"--alang={alang}")
+        self._pending_subs = [tuple(x) for x in json.loads(subs_json or "[]")]
+        args.append(url)
+        self._launch(args)
+
+    @Slot(str, int, str, str)
+    def playLive(self, channels_json: str, index: int, aspect: str, hwdec: str):
+        """Live TV: every channel in one playlist, so ↑/↓ and CH+/CH- change channel inside mpv."""
+        channels = json.loads(channels_json)
+        playlist = os.path.join(self.folder, "live.m3u")
+        with open(playlist, "w", encoding="utf-8") as f:
+            f.write("#EXTM3U\n")
+            for ch in channels:
+                name = (str(ch.get("number") or "") + "  " + str(ch.get("name") or "")).strip()
+                f.write(f"#EXTINF:-1,{name}\n{ch['url']}\n")
+        ipc = os.path.join(self.folder, f"mpv-{secrets.token_hex(4)}.sock")
+        args = self._common(ipc, os.path.join(HERE, "mpv", "live.conf"), hwdec or "no")
+        args += [f"--playlist={playlist}", f"--playlist-start={max(0, index)}", "--loop-playlist=inf",
+                 f"--video-aspect-override={'16:9' if aspect != 'fit' else 'no'}", "--cache-secs=4",
+                 "--osd-playing-msg=${playlist-pos-1}  ${media-title}"]
+        self._pending_subs = []
+        self._launch(args)
+
+    @Slot()
+    def stop(self):
+        proc = self._proc
+        if proc is None:
+            return
+        self.command(["quit"])
+        try:
+            proc.wait(3)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    # ---------------------------------------------------------------- talking to mpv
+
+    @Slot("QVariantList")
+    def command(self, cmd) -> None:
+        with self._sock_lock:
+            s = self._sock
+            if s is None:
+                return
+            self._req += 1
+            try:
+                s.sendall((json.dumps({"command": list(cmd), "request_id": self._req}) + "\n").encode())
+            except OSError:
+                pass
+
+    def _reader(self, proc: subprocess.Popen, ipc: str, gen: int) -> None:
+        sock = None
+        for _ in range(200):                       # mpv makes the socket as it starts
+            if proc.poll() is not None:
+                break
+            try:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.connect(ipc)
+                break
+            except OSError:
+                sock.close()
+                sock = None
+                time.sleep(0.05)
+        if sock is not None:
+            with self._sock_lock:
+                self._sock = sock
+            for i, prop in enumerate(("time-pos", "duration", "track-list", "playlist-pos"), start=1):
+                self.command(["observe_property", i, prop])
+            buf = b""
+            while True:
+                try:
+                    data = sock.recv(65536)
+                except OSError:
+                    break
+                if not data:
+                    break
+                buf += data
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    self._ipc_event.emit(json.dumps({"gen": gen, "line": line.decode("utf-8", "replace")}))
+        proc.wait()
+        with self._sock_lock:
+            if self._sock is sock:
+                self._sock = None
+        try:
+            os.remove(ipc)
+        except OSError:
+            pass
+        self._ipc_event.emit(json.dumps({"gen": gen, "line": json.dumps({"event": "_exited", "code": proc.returncode})}))
+
+    def _on_event(self, wrapped: str) -> None:
+        try:
+            outer = json.loads(wrapped)
+            ev = json.loads(outer["line"])
+        except (ValueError, KeyError):
+            return
+        if outer.get("gen") != self._gen:      # an earlier mpv that was replaced
+            return
+        name = ev.get("event")
+        if name == "property-change":
+            v = ev.get("data")
+            p = ev.get("name")
+            if p == "time-pos" and v is not None:
+                self._position = float(v)
+            elif p == "duration" and v is not None:
+                self._duration = float(v)
+            elif p == "track-list":
+                self._tracks = json.dumps([{"id": t.get("id"), "type": t.get("type"), "lang": t.get("lang") or "",
+                                            "title": t.get("title") or "", "selected": bool(t.get("selected")),
+                                            "external": bool(t.get("external"))} for t in (v or [])
+                                           if t.get("type") in ("audio", "sub")])
+            elif p == "playlist-pos" and v is not None:
+                self._playlist_pos = int(v)
+            self.changed.emit()
+        elif name == "file-loaded":
+            subs, self._pending_subs = self._pending_subs, []
+            for i, (url, title, lang) in enumerate(subs):
+                self.command(["sub-add", url, "select" if i == 0 else "auto", title or "subtitle"] + ([lang] if lang else []))
+        elif name == "client-message":
+            args = ev.get("args") or []
+            if len(args) >= 2 and args[0] == "streaminc":
+                self.asked.emit(str(args[1]))
+        elif name == "end-file":
+            r = ev.get("reason") or ""
+            if r in ("eof", "error", "quit", "stop") and not self._end_reason:
+                self._end_reason = r
+        elif name == "_exited":
+            if self._proc is not None:
+                self._proc = None
+                reason = self._end_reason or ("error" if ev.get("code") not in (0, 4) else "quit")
+                if reason == "stop":
+                    reason = "quit"
+                self.changed.emit()
+                self.finished.emit(reason, self._position, self._duration)

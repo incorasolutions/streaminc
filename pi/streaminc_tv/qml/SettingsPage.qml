@@ -40,9 +40,9 @@ FocusScope {
             onClicked: if (!page.updating) { page.updating = true; app.handle(api.installUpdate(), function () {}, function (m) { page.updating = false; app.toast(m) }) }
         }
         Btn {
-            property bool on: api.setting("hwdec") !== "no"
-            text: "Hardware video decoding (HEVC): " + (on ? "on" : "off") + "  ·  applies after restart"
-            onClicked: { api.setSetting("hwdec", on ? "no" : "auto"); on = !on }
+            property bool on: api.setting("hwdec") === "on"
+            text: "Hardware video decoding: " + (on ? "on" : "off (the processor plays up to 1080p)")
+            onClicked: { api.setSetting("hwdec", on ? "no" : "on"); on = !on }
         }
         Btn { text: "Reconnect"; onClicked: app.start() }
         Btn {

@@ -8,7 +8,7 @@
 # 1. copies the new streaminc-source.zip to the docker folder
 # 2. unpacks it: replaces the program code only; your settings (bridge/config/) and your
 #    folder lines (bridge/docker-compose.override.yml) are kept
-# 3. first time only: writes docker-compose.override.yml with the folders below
+# 3. first time only: asks for your folders and writes docker-compose.override.yml
 # 4. rebuilds and restarts the container
 #
 # Nothing in your media folders is touched.
@@ -16,22 +16,26 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ZIP="${ZIP:-$HERE/streaminc-source.zip}"                   # the new zip: next to this script
-DEST="${DEST:-/mnt/docker/streaminc}"                      # where Streaminc lives
-BRIDGE="$DEST/streaminc/bridge"
-
-# Your folders (left side = this server, right side = the path inside Radarr/Sonarr/qBittorrent).
-# Used only the first time, to create docker-compose.override.yml. Edit that file afterwards.
-VOLUMES=(
-  "/mnt/media/downloads:/downloads:ro"
-  "/mnt/media/movies:/movies:ro"
-  "/mnt/media/series:/tv:ro"
-  "/mnt/media/kids_movies:/kmovies:ro"
-  "/mnt/media/kids_series:/kids:ro"
-)
+CONF="$HERE/update-streaminc.conf"                         # remembers where Streaminc lives (written on first run)
+[ -f "$CONF" ] && . "$CONF"
 
 say() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
 
+ask() {  # ask "question" default -> answer (the default when there is no terminal)
+  local a=""
+  if [ -t 0 ]; then read -r -p "$1 [${2}]: " a || true; fi
+  printf '%s' "${a:-$2}"
+}
+
 [ -f "$ZIP" ] || { echo "Not found: $ZIP" >&2; exit 1; }
+
+# Where Streaminc lives: DEST=..., or update-streaminc.conf, or an earlier install, or ask.
+if [ -z "${DEST:-}" ]; then
+  if [ -d /mnt/docker/streaminc/streaminc/bridge ]; then DEST=/mnt/docker/streaminc     # installs made before v0.40
+  else DEST=$(ask "Folder for Streaminc (program + settings)" "/opt/streaminc"); fi
+fi
+grep -qs "^DEST=" "$CONF" || echo "DEST=\"$DEST\"" >> "$CONF"
+BRIDGE="$DEST/streaminc/bridge"
 mkdir -p "$DEST"
 
 say "Copying $(basename "$ZIP") to $DEST"
@@ -57,22 +61,39 @@ for WINFILE in Streaminc-Setup.exe Streaminc-windows.zip; do
 done
 
 OVERRIDE="$BRIDGE/docker-compose.override.yml"
-if [ ! -f "$OVERRIDE" ]; then
-  say "Creating $OVERRIDE with your folders"
+if [ -f "$OVERRIDE" ]; then
+  say "Keeping your folder lines in $OVERRIDE"
+elif [ -t 0 ]; then
+  say "Your folders (first install). Left: the folder on this server. Right: the same folder as your"
+  echo "    Radarr / Sonarr / qBittorrent containers see it. Leave a folder empty to skip it."
+  VOLUMES=()
+  while IFS='|' read -r label inside; do
+    host=$(ask "  $label on this server" "")
+    [ -n "$host" ] || continue
+    [ -d "$host" ] || echo "    warning: $host does not exist on this server"
+    in=$(ask "  $label as Radarr/Sonarr/qBittorrent see it" "$inside")
+    VOLUMES+=("$host:$in:ro")
+  done <<'LIST'
+Downloads (qBittorrent)|/downloads
+Movies|/movies
+Series|/tv
+Kids movies (optional)|/kmovies
+Kids series (optional)|/kids
+LIST
   {
     echo "# Your folders (kept across updates). Left side = this server, right side = inside the container."
+    echo "# Read-only (:ro): the bridge can never delete or change your files."
     echo "services:"
     echo "  streaminc:"
     echo "    volumes:"
-    for v in "${VOLUMES[@]}"; do echo "      - $v"; done
+    for v in "${VOLUMES[@]}"; do echo "      - \"$v\""; done
   } > "$OVERRIDE"
+  say "Saved your folders in $OVERRIDE (edit it any time, then run this script again)"
 else
-  say "Keeping your folder lines in $OVERRIDE"
+  cp "$BRIDGE/docker-compose.override.example.yml" "$OVERRIDE"
+  say "Wrote $OVERRIDE from the example: put your folders in it, then run this script again"
+  exit 0
 fi
-for v in "${VOLUMES[@]}"; do
-  host="${v%%:*}"
-  [ -d "$host" ] || echo "   warning: $host does not exist on this server"
-done
 
 say "Building and starting the bridge"
 cd "$BRIDGE"

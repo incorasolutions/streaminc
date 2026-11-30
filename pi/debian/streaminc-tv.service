@@ -21,10 +21,13 @@ UtmpIdentifier=tty1
 UtmpMode=user
 SupplementaryGroups=video render input audio
 Environment=STREAMINC_HOME=/var/lib/streaminc
+# The kiosk display server: streaminc full screen, and mpv full screen on top of it while a video plays.
+Environment=QT_QPA_PLATFORM=wayland
+Environment=QT_WAYLAND_DISABLE_WINDOWDECORATION=1
 WorkingDirectory=/var/lib/streaminc
 # The TV remote over HDMI (kernel CEC + our keymap), as root, before the app starts.
 ExecStartPre=+/usr/lib/streaminc-tv/cec-setup
-ExecStart=/usr/bin/streaminc-tv
+ExecStart=/usr/bin/cage -d -- /usr/bin/streaminc-tv
 Restart=always
 RestartSec=2
 

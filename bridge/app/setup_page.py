@@ -53,7 +53,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">v0.39.0</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">v0.40.0</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -218,6 +218,18 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
       anything else. <b>Revoke</b> stops a device at once, <b>Restore</b> lets it back in; nothing is deleted.
       Certificate fingerprint (the app shows the same): <code id="sec-fp">…</code></p>
     <div id="devices"></div>
+  </section>
+
+  <section>
+    <h2>App updates <span class="badge" id="b-apps">checking</span></h2>
+    <p class="hint">Your TVs, phones, tablets, PCs and streaminc boxes get their app updates from this bridge. Besides
+      the apps that came with the bridge, it looks for newer ones on the project's <b>GitHub Releases</b> every
+      6 hours and offers them, even when the bridge itself wasn't updated. Empty = off.</p>
+    <div class="grid">
+      <div><label>GitHub repository (owner/name)</label><input name="app_updates_repo" placeholder="incorasolutions/streaminc"></div>
+      <div><label>&nbsp;</label><button type="button" onclick="appsCheck()">Check now</button></div>
+    </div>
+    <div id="apps"></div>
   </section>
 
   <section>
@@ -512,6 +524,15 @@ async function devices(){
         : `<p class="hint">No devices paired yet. Update the Streaminc app: it pairs by itself.</p>`);
   } catch(e){ $("#devices").innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
 }
+function showApps(r){
+  badge("apps", r.ok !== false, r.ok === false ? "problem" : (r.repo ? "on" : "off"));
+  const names = {tv: "Android TV", phone: "Phone", tablet: "Tablet", windows: "Windows (zip)", windowsSetup: "Windows", linux: "Linux", pi: "streaminc box (Pi)"};
+  $("#apps").innerHTML = `<p class="hint">${r.checked ? "Last check " + new Date(r.checked * 1000).toLocaleString() + ": " : ""}${esc(r.message)}${r.release ? " (" + esc(r.release) + ")" : ""}</p>`
+    + `<table>` + Object.entries(r.apps || {}).map(([k, a]) => `<tr><td>${esc(names[k] || k)}</td><td>${esc(a.versionName)}</td></tr>`).join("") + `</table>`;
+}
+async function appsStatus(){ try { showApps(await api("GET", "/api/apps/status")); } catch(e){} }
+async function appsCheck(){ $("#apps").innerHTML = `<p class="hint">Checking GitHub…</p>`;
+  try { await save(); showApps(await api("POST", "/api/apps/check")); } catch(e){ $("#apps").innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; } }
 async function setDevice(serial, revoked){ try { await api("PUT", "/api/devices/" + serial, {revoked}); devices(); } catch(e){ alert(e.message); } }
 async function remoteCheck(){
   const m = $("#m-remote"); m.textContent = "Checking (up to 15 s)…";
@@ -552,6 +573,7 @@ async function cancelInvite(code){ try { await api("POST", "/api/invites/" + cod
 async function setUser(id, changes){ try { await api("PUT", "/api/users/" + id, changes); users(); devices(); } catch(e){ $("#m-users").innerHTML = `<span class="bad">✗ ${e.message}</span>`; } }
 load();
 users();
+appsStatus();
 devices();
 setTimeout(safety, 1500);
 </script>

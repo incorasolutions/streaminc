@@ -1,14 +1,16 @@
-"""App updates from the bridge: the TV and phone APKs and the Windows app, as they came in the update zip.
+"""App updates from the bridge: the TV, phone and tablet APKs, the Windows, Linux and Raspberry Pi apps.
 
-The update script unpacks the release next to the bridge; docker-compose shows that folder to the bridge as /apps
-(read only). versions.json there says which version each file is. Apps ask /api/apps, download through the bridge
-(secure connection, your key) and check the SHA-256 before installing.
+Two places: the apps that came in the bridge's update zip (/apps, read only, with versions.json), and newer ones
+the bridge fetches by itself from the project's GitHub Releases (/config/apps-github), so devices get app updates
+even when the bridge itself wasn't updated. The newest of the two is offered. Apps ask /api/apps, download
+through the bridge (secure connection, your key) and check the SHA-256 before installing.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import time
 
 # windows = portable zip (older Windows apps), windowsSetup = the installer (Streaminc-Setup.exe, v0.29+).
 PLATFORMS = ("tv", "phone", "tablet", "windows", "windowsSetup", "linux", "pi")
@@ -32,9 +34,16 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def available(base: str | None = None) -> dict:
-    """{"tv": {...}, "phone": {...}, "windows": {...}} for the files that are actually there."""
-    base = base or folder()
+def _version(v: dict) -> tuple:
+    parts = []
+    for p in str(v.get("versionName") or "0").split("."):
+        digits = "".join(ch for ch in p if ch.isdigit())
+        parts.append(int(digits or 0))
+    return (int(v.get("versionCode") or 0), tuple(parts))
+
+
+def _entries(base: str) -> dict:
+    """{platform: (version entry, path)} for the files that are really in this folder."""
     try:
         with open(os.path.join(base, "versions.json"), encoding="utf-8") as f:
             versions = json.load(f)
@@ -45,15 +54,115 @@ def available(base: str | None = None) -> dict:
         v = versions.get(name) or {}
         file = os.path.basename(str(v.get("file") or ""))
         path = os.path.join(base, file)
-        if not file or not os.path.isfile(path):
-            continue
+        if file and os.path.isfile(path):
+            out[name] = (v, path)
+    return out
+
+
+def _chosen(base: str | None, extra: str | None) -> dict:
+    base = base or folder()
+    mine = _entries(base)
+    if extra:
+        for name, (v, path) in _entries(extra).items():
+            if name not in mine or _version(v) > _version(mine[name][0]):
+                mine[name] = (v, path)
+    return mine
+
+
+def available(base: str | None = None, extra: str | None = None) -> dict:
+    """{"tv": {...}, "phone": {...}, …}: per app, the newest file the bridge has (update zip or GitHub)."""
+    out = {}
+    for name, (v, path) in _chosen(base, extra).items():
+        file = os.path.basename(path)
         out[name] = {"versionName": str(v.get("versionName") or ""), "versionCode": int(v.get("versionCode") or 0),
                      "size": os.path.getsize(path), "sha256": _sha256(path), "url": f"/apps/{file}"}
     return out
 
 
-def file_path(name: str, base: str | None = None) -> str | None:
-    """Only the files listed in versions.json can be downloaded."""
-    base = base or folder()
-    allowed = {os.path.basename(d["url"]) for d in available(base).values()}
-    return os.path.join(base, name) if name in allowed else None
+def file_path(name: str, base: str | None = None, extra: str | None = None) -> str | None:
+    """Only the files offered in /api/apps can be downloaded."""
+    for _platform, (_v, path) in _chosen(base, extra).items():
+        if os.path.basename(path) == name:
+            return path
+    return None
+
+
+# --------------------------------------------------------------------------- newer apps from GitHub Releases
+
+status: dict = {"checked": 0, "ok": None, "message": "not checked yet", "release": ""}
+
+
+async def check_github(repo: str, cache: str, base: str | None = None, client=None) -> dict:
+    """Look at the latest GitHub release of `repo`; download the apps that are newer than what the bridge has.
+    The release must carry versions.json (the same file as in the update zip) next to the app files."""
+    import httpx
+    repo = (repo or "").strip().strip("/")
+    if not repo or repo.count("/") != 1:
+        status.update(checked=int(time.time()), ok=None, message="off (no GitHub repository set)", release="")
+        return status
+    own = client is None
+    client = client or httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(600, connect=15),
+                                         headers={"User-Agent": "streaminc-bridge", "Accept": "application/vnd.github+json"})
+    try:
+        r = await client.get(f"https://api.github.com/repos/{repo}/releases/latest")
+        if r.status_code == 404:
+            status.update(checked=int(time.time()), ok=True, message="no release published yet", release="")
+            return status
+        r.raise_for_status()
+        rel = r.json()
+        assets = {a["name"]: a for a in rel.get("assets") or []}
+        if "versions.json" not in assets:
+            status.update(checked=int(time.time()), ok=False, release=rel.get("tag_name", ""),
+                          message="the release has no versions.json, so its apps can't be offered")
+            return status
+        v = await client.get(assets["versions.json"]["browser_download_url"])
+        v.raise_for_status()
+        versions = v.json()
+        os.makedirs(cache, exist_ok=True)
+        have = _chosen(base, cache)
+        got = []
+        for name in PLATFORMS:
+            entry = versions.get(name) or {}
+            file = os.path.basename(str(entry.get("file") or ""))
+            if not file or file not in assets:
+                continue
+            if name in have and _version(entry) <= _version(have[name][0]):
+                continue
+            part = os.path.join(cache, file + ".part")
+            async with client.stream("GET", assets[file]["browser_download_url"]) as d:
+                d.raise_for_status()
+                with open(part, "wb") as f:
+                    async for chunk in d.aiter_bytes(1 << 20):
+                        f.write(chunk)
+            size = int(assets[file].get("size") or 0)
+            if size and os.path.getsize(part) != size:
+                os.remove(part)
+                raise RuntimeError(f"{file}: download incomplete")
+            os.replace(part, os.path.join(cache, file))
+            cached = _read(cache)
+            cached[name] = entry
+            _write(cache, cached)
+            got.append(f"{name} {entry.get('versionName')}")
+        status.update(checked=int(time.time()), ok=True, release=rel.get("tag_name", ""),
+                      message=("downloaded: " + ", ".join(got)) if got else "the apps are up to date")
+    except Exception as e:  # noqa: BLE001 - a failed check never stops the bridge
+        status.update(checked=int(time.time()), ok=False, message=f"couldn't check GitHub: {e}")
+    finally:
+        if own:
+            await client.aclose()
+    return status
+
+
+def _read(folder_: str) -> dict:
+    try:
+        with open(os.path.join(folder_, "versions.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(folder_: str, data: dict) -> None:
+    tmp = os.path.join(folder_, "versions.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, os.path.join(folder_, "versions.json"))

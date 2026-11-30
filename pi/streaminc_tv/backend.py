@@ -166,6 +166,18 @@ class Backend(QObject):
             return
         self._run(lambda: self.bridge.save_progress(target, int(position_s * 1000), int(duration_s * 1000)) or {})
 
+    @Slot(str, result=str)
+    def mpvLanguages(self, lang: str) -> str:
+        """'ru' → 'ru,rus,russian' for mpv's --alang (files say it in different ways)."""
+        lang = (lang or "").strip().lower()
+        if not lang:
+            return ""
+        for k, v in _LANG.items():
+            names = [k, *v.split()]
+            if lang in names:
+                return ",".join(names)
+        return lang
+
     @Slot(str, str, result=bool)
     def sameLanguage(self, a: str, b: str) -> bool:
         return same_language(a, b)

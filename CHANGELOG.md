@@ -9,6 +9,35 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.40.0 (2026-11-30): the Pi plays video with the mpv player program; app updates straight from GitHub
+
+- **Pi (`Streaminc-pi.deb`)**: streaminc restarted itself a few seconds into a movie. The video was drawn inside
+  streaminc's own screen, which the Pi 5's graphics driver doesn't handle (`MESA: error: Export failed`, then a
+  crash). Now video plays in **mpv**, the ordinary player program, full screen on top of streaminc, the way Pi media
+  players work; both run in **cage**, a small kiosk display server (installed with the package). The remote goes to
+  mpv while it plays: OK pause/play, ←/→ 10 s, ↑ next audio track, ↓ next subtitle (or off), **Menu: find
+  subtitles** (streaminc's search through the bridge; playback goes on at the same place with it), Back stop (your
+  place is saved for every device). Every key shows the bar with the time. In Live TV ↑/↓ and CH+/CH− change
+  channel, OK shows the channel list, ← switches audio, → the channel's subtitles (DVB/teletext), Menu switches
+  16:9 / as broadcast. Your preferred dub, the saved subtitle,
+  resume and next episode work as before.
+- Pi: **smooth video on 4K TVs**: like LibreELEC, the Pi's screen runs at 1080p (set once on install, with a backup
+  of `/boot/firmware/cmdline.txt`; reboot to apply) and the TV upscales; mpv uses light settings (OpenGL, simple
+  scaling, all cores).
+- Pi: **Subtitles** button on the movie page (and **Menu** on an episode): find and choose a subtitle through the
+  bridge; it is kept for every device.
+- Pi: video is decoded by the processor (720p/1080p easily); Settings → Hardware video decoding uses the Pi's
+  decoder. The log is in `/var/lib/streaminc/streaminc.log`. (v0.39.1 was a Pi-only test build.)
+- **Bridge: app updates from GitHub Releases.** Every 6 hours the bridge looks at the latest release on
+  `incorasolutions/streaminc` and downloads apps that are newer than the ones it has, so your TVs, phones, tablets,
+  PCs and streaminc boxes get app updates **even when the bridge itself wasn't updated**. Setup page → **App
+  updates** (repository, Check now, what each device is offered). A release needs `versions.json` next to the app
+  files.
+- **`update-streaminc.sh`** works for everyone: on the first install it asks where Streaminc goes and where your
+  folders are (nothing built in); it remembers the install folder in `update-streaminc.conf`. Existing installs
+  in `/mnt/docker/streaminc` are found by themselves.
+- Other apps: version 0.40.0, no other changes.
+
 ## v0.39.0 (2026-11-30): one user, one invite code, all their devices; the Pi player no longer crashes
 
 - **Users & invites (bridge setup page)**: **Add user** makes a person with **one invite code for all their

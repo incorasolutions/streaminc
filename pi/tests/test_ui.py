@@ -45,7 +45,8 @@ def test_screens_with_the_remote(tmp_path):
         home.mkdir()
         r = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1920x1080x24", sys.executable, os.path.join(HERE, "ui_driver.py"),
                             f"http://127.0.0.1:{port}", str(out)],
-                           env={**env, "STREAMINC_HOME": str(home), "STREAMINC_MPV_AO": "null", "QT_QPA_PLATFORM": "xcb"}, capture_output=True, text=True, timeout=240)
+                           env={**env, "STREAMINC_HOME": str(home), "STREAMINC_MPV_AO": "null", "QT_QPA_PLATFORM": "xcb",
+                                "STREAMINC_MPV": os.environ.get("STREAMINC_MPV") or (f"{sys.executable} {os.path.join(HERE, 'mpv_shim.py')}" if not shutil.which("mpv") else "")}, capture_output=True, text=True, timeout=240)
         text = r.stdout
         report = json.loads(text[text.index("{\n"):text.rindex("}") + 1])
         bad = [c for c in report["checks"] if not c["ok"]]
@@ -79,7 +80,8 @@ def test_player_opened_and_closed_many_times(tmp_path):
         home.mkdir()
         r = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1920x1080x24", sys.executable, os.path.join(HERE, "stress_driver.py"),
                             f"http://127.0.0.1:{port}"],
-                           env={**env, "STREAMINC_HOME": str(home), "STREAMINC_MPV_AO": "null", "QT_QPA_PLATFORM": "xcb"},
+                           env={**env, "STREAMINC_HOME": str(home), "STREAMINC_MPV_AO": "null", "QT_QPA_PLATFORM": "xcb",
+                                "STREAMINC_MPV": os.environ.get("STREAMINC_MPV") or (f"{sys.executable} {os.path.join(HERE, 'mpv_shim.py')}" if not shutil.which("mpv") else "")},
                            capture_output=True, text=True, timeout=240)
         assert r.returncode == 0, (r.returncode, r.stdout[-2000:], r.stderr[-4000:])
     finally:

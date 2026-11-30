@@ -11,6 +11,14 @@ if [ "$1" = "configure" ]; then
   mkdir -p /var/lib/streaminc
   chown streaminc:streaminc /var/lib/streaminc
   chmod 700 /var/lib/streaminc
+  # Raspberry Pi: the screen runs at 1080p, like LibreELEC (on a 4K TV the Pi would otherwise draw every video
+  # frame at 4K and stutter; the TV upscales by itself). Once, with a backup; a video= the owner set is kept.
+  CMDLINE=/boot/firmware/cmdline.txt
+  if [ -f "$CMDLINE" ] && grep -q "Raspberry Pi" /proc/device-tree/model 2>/dev/null && ! grep -q "video=HDMI-A-" "$CMDLINE"; then
+    cp -n "$CMDLINE" "$CMDLINE.before-streaminc" 2>/dev/null || true
+    sed -i '1 s/$/ video=HDMI-A-1:1920x1080@60 video=HDMI-A-2:1920x1080@60/' "$CMDLINE"
+    echo "streaminc: the TV picture will run at 1080p after the next reboot (backup: $CMDLINE.before-streaminc)."
+  fi
   udevadm control --reload-rules >/dev/null 2>&1 || true
   systemctl daemon-reload >/dev/null 2>&1 || true
   # Boot straight into streaminc, unless this machine has a desktop (then start it with: streaminc-tv --window).

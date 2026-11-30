@@ -130,6 +130,7 @@ FocusScope {
                     onClicked: page.startMovie(false)
                 }
                 Btn { text: "Play from start"; visible: page.kind === "movie" && !!buttons.prog && page.status && page.status.playable === true; onClicked: page.startMovie(true) }
+                Btn { text: "Subtitles"; visible: page.kind === "movie" && page.status && page.status.playable === true; onClicked: app.push("SubtitlesPage.qml", { target: page.target() }) }
                 Btn {
                     text: "⬇  Download & play"; primary: true
                     visible: page.kind === "movie" && app.canDownload && page.status && !page.status.playable && page.status.state === "none" && page.waiting === null
@@ -199,12 +200,15 @@ FocusScope {
                         Text {
                             width: parent.width; elide: Text.ElideRight; font.pixelSize: 22
                             color: modelData.hasFile ? Theme.accent : Theme.muted
-                            text: (modelData.hasFile ? (parent.parent.prog ? "Resume " + Theme.time(parent.parent.prog.positionMs / 1000) : "On the server") : (modelData.downloading ? "Downloading" : (app.canDownload ? "OK: download & play" : "Not on the server")))
+                            text: (modelData.hasFile ? (parent.parent.prog ? "Resume " + Theme.time(parent.parent.prog.positionMs / 1000) : "On the server") + "  ·  Menu: subtitles" : (modelData.downloading ? "Downloading" : (app.canDownload ? "OK: download & play" : "Not on the server")))
                                   + (modelData.airDate ? "   ·   " + modelData.airDate : "")
                         }
                     }
                 }
-                Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { page.openEpisode(model[currentIndex]); e.accepted = true } }
+                Keys.onPressed: (e) => {
+                    if (Theme.isOk(e.key) && currentIndex >= 0) { page.openEpisode(model[currentIndex]); e.accepted = true }
+                    else if (Theme.isMenu(e.key) && currentIndex >= 0 && model[currentIndex].hasFile) { app.push("SubtitlesPage.qml", { target: page.episodeTarget(model[currentIndex]) }); e.accepted = true }
+                }
                 Keys.onUpPressed: (e) => { if (currentIndex > 0) currentIndex--; else seasonsRow.forceActiveFocus() }
                 Keys.onDownPressed: (e) => { if (currentIndex < count - 1) currentIndex++; else if (cast.visible) cast.forceActiveFocus() }
                 onActiveFocusChanged: if (activeFocus) scroller.show(episodes)

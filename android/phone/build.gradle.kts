@@ -15,8 +15,8 @@ android {
         applicationId = "com.streaminc.phone"
         minSdk = 23
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.39.0"
+        versionCode = 21
+        versionName = "0.40.0"
     }
 
     buildTypes {

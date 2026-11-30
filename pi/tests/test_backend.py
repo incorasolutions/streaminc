@@ -23,11 +23,3 @@ def test_home_address_gets_the_bridge_port():
     assert home_url("192.168.1.10") == "http://192.168.1.10:8787"
     assert home_url("http://192.168.1.10:9000/") == "http://192.168.1.10:9000"
     assert home_url("nas.local") == "http://nas.local:8787"
-
-
-def test_crash_during_playback_turns_hardware_decoding_off(tmp_path, monkeypatch):
-    """app.main's start-up check: 'playing' still set means the last run died while playing."""
-    import streaminc_tv.app as appmod
-    src = open(appmod.__file__).read()
-    assert 'crashed_playing = bool(_st.get("ui.playing"))' in src and '"ui.hwdec": "no"' in src
-    assert 'bridge.store.set(**{"ui.playing": ""})' in src

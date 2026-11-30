@@ -43,7 +43,7 @@ from . import appupdates
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "0.39.0"
+VERSION = "0.40.0"
 from contextlib import asynccontextmanager
 
 
@@ -52,8 +52,10 @@ async def _lifespan(_app):
     await _start_detection()  # defined further down
     await _start_gate()       # secure connection (TLS gate), defined further down
     duck_task = asyncio.create_task(_duckdns_loop())
+    apps_task = asyncio.create_task(_app_updates_loop())
     yield
     duck_task.cancel()
+    apps_task.cancel()
     if _gate is not None:
         await _gate.stop()
 
@@ -2322,19 +2324,45 @@ async def secure_info():
 
 # --------------------------------------------------------------------------- app updates (TV, phone, Windows)
 
+def _apps_cache() -> str:
+    return _os_path.join(_os_path.dirname(cfg.CONFIG_FILE) or ".", "apps-github")
+
+
+async def _app_updates_loop() -> None:
+    """Every 6 hours: newer apps from GitHub Releases, so devices update even when the bridge wasn't."""
+    await asyncio.sleep(60)
+    while True:
+        await appupdates.check_github(settings.app_updates_repo, _apps_cache())
+        await asyncio.sleep(6 * 3600)
+
+
 @app.get("/api/apps", dependencies=auth)
 async def apps_available():
-    """The newest TV / phone / Windows app this bridge has (from the update zip); apps offer to update."""
-    return await asyncio.to_thread(appupdates.available)
+    """The newest app for each device this bridge has (update zip or GitHub Releases); apps offer to update."""
+    return await asyncio.to_thread(appupdates.available, None, _apps_cache())
+
+
+@app.get("/api/apps/status", dependencies=owner)
+async def apps_status():
+    return {**appupdates.status, "repo": settings.app_updates_repo, "apps": await asyncio.to_thread(appupdates.available, None, _apps_cache())}
+
+
+@app.post("/api/apps/check", dependencies=owner)
+async def apps_check():
+    """Check GitHub Releases now (the setup page's button)."""
+    await appupdates.check_github(settings.app_updates_repo, _apps_cache())
+    return await apps_status()
 
 
 @app.get("/apps/{name}", dependencies=auth)
 async def app_download(name: str):
     from fastapi.responses import FileResponse
-    path = await asyncio.to_thread(appupdates.file_path, name)
+    path = await asyncio.to_thread(appupdates.file_path, name, None, _apps_cache())
     if not path:
         raise HTTPException(404, "No such app file")
-    media = "application/vnd.android.package-archive" if name.endswith(".apk") else "application/zip"
+    media = ("application/vnd.android.package-archive" if name.endswith(".apk") else
+             "application/vnd.debian.binary-package" if name.endswith(".deb") else
+             "application/vnd.microsoft.portable-executable" if name.endswith(".exe") else "application/zip")
     return FileResponse(path, media_type=media, filename=name)
 
 
