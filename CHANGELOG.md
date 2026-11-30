@@ -9,6 +9,20 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.41.0 (2026-11-30): streamincOS phase 2: one command makes a Pi a streaminc box (Pi only)
+
+- **`sudo streamincos setup`** (comes with the Pi package): on Raspberry Pi OS Lite 64-bit (Debian 13), it
+  - updates the system and turns on **automatic security updates** from Debian every night (a restart at 04:00 only
+    when an update needs one);
+  - gives a **quiet boot** like LibreELEC: no rainbow screen, no boot text or cursor; the screen at 1080p and
+    512 MB video memory;
+  - on an SD card keeps the system log in memory (less wear); on an **SSD / NVMe HAT** it stays on disk;
+  - turns on the Pi's **watchdog** (a hung Pi restarts by itself) and makes it boot straight into streaminc.
+  Safe to run again; every changed file is backed up next to it (`*.before-streamincos`).
+- Everyday: `streamincos status`, `streamincos logs`, `sudo streamincos update`, `sudo streamincos restart`.
+- A fully read-only system comes with the ready-made image (phase 3), which can give the settings their own partition.
+- Only the Pi package changes (0.41.0); the other apps and the bridge stay 0.40.1.
+
 ## v0.40.3 (2026-11-30): the Pi's bar opens with any arrow (Pi only)
 
 - **Pi**: any arrow (or OK) now opens the player bar with the focus on ▶; while it is up ←/→ move between

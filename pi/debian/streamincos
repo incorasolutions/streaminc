@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# streamincOS: a Raspberry Pi as a streaminc TV box, LibreELEC-style, on Raspberry Pi OS Lite (Debian 13).
+#
+#   sudo streamincos setup      make this Pi a streaminc box (safe to run again; every changed file is backed up)
+#   streamincos status          what this box is running
+#   streamincos logs            streaminc's log (last 100 lines)
+#   sudo streamincos update     system + security updates now (they also run by themselves every night)
+#   sudo streamincos restart    restart streaminc on the TV
+#
+# Nothing in your bridge or your media is touched. Backups: <file>.before-streamincos next to each changed file.
+set -euo pipefail
+
+ROOT="${STREAMINCOS_ROOT:-}"            # tests run it against a pretend Pi folder; on a Pi it is empty
+DRY="${STREAMINCOS_DRY:-}"              # tests: print the commands instead of running them
+BOOT="$ROOT/boot/firmware"
+DATA="$ROOT/var/lib/streaminc"
+
+say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+ok()   { printf '    \033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf '    \033[33m!\033[0m %s\n' "$*"; }
+run()  { if [ -n "$DRY" ]; then echo "RUN: $*"; else "$@"; fi; }
+
+backup() {  # once per file: the original stays next to it
+  local f="$1"
+  [ -f "$f" ] && [ ! -e "$f.before-streamincos" ] && cp -p "$f" "$f.before-streamincos"
+  return 0
+}
+
+need_root() { [ -n "$ROOT" ] || [ "$(id -u)" -eq 0 ] || { echo "Run it with sudo: sudo streamincos $1" >&2; exit 1; }; }
+
+# ---------------------------------------------------------------- boot settings (cmdline.txt is ONE line)
+
+cmdline_add() {  # cmdline_add <word>: add a word to the kernel command line unless its key is already there
+  local f="$BOOT/cmdline.txt" word="$1" key="${1%%=*}"
+  [ -f "$f" ] || return 0
+  case "$word" in video=*) key="${word%%:*}" ;; esac      # one video= per screen output (video=HDMI-A-1:…)
+  if grep -qE "(^| )${key}(=|:| |$)" "$f"; then return 0; fi
+  backup "$f"
+  sed -i "1 s|\$| ${word}|" "$f"
+  ok "boot: $word"
+}
+
+config_set() {  # config_set <key> <value>: one line in config.txt (inside [all]), replacing an earlier one
+  local f="$BOOT/config.txt" key="$1" value="$2"
+  [ -f "$f" ] || return 0
+  if grep -qE "^${key}=${value//./\\.}\$" "$f"; then return 0; fi
+  backup "$f"
+  if grep -qE "^${key}=" "$f"; then
+    sed -i -E "s|^${key}=.*|${key}=${value}|" "$f"
+  else
+    printf '\n[all]\n# streamincOS\n%s=%s\n' "$key" "$value" >> "$f"
+  fi
+  ok "boot: $key=$value"
+}
+
+video_memory() {  # like LibreELEC: dtoverlay=vc4-kms-v3d,cma-512 (the display/video memory reserve)
+  local f="$BOOT/config.txt"
+  [ -f "$f" ] || return 0
+  if grep -qE "^dtoverlay=vc4-kms-v3d,cma-" "$f"; then return 0; fi
+  backup "$f"
+  if grep -qE "^dtoverlay=vc4-kms-v3d$" "$f"; then
+    sed -i -E "s|^dtoverlay=vc4-kms-v3d$|dtoverlay=vc4-kms-v3d,cma-512|" "$f"
+    ok "boot: video memory 512 MB (dtoverlay=vc4-kms-v3d,cma-512)"
+  else
+    warn "config.txt has no plain dtoverlay=vc4-kms-v3d line; video memory left as it is"
+  fi
+}
+
+# ---------------------------------------------------------------- setup
+
+setup() {
+  need_root setup
+  say "Checking this Pi"
+  if [ -z "$ROOT" ]; then
+    grep -q "Raspberry Pi" /proc/device-tree/model 2>/dev/null || { echo "This isn't a Raspberry Pi." >&2; exit 1; }
+    . /etc/os-release
+    [ "${VERSION_CODENAME:-}" = "trixie" ] || [ "${VERSION_ID:-0}" -ge 13 ] 2>/dev/null || {
+      echo "Raspberry Pi OS Lite 64-bit based on Debian 13 (trixie) is needed (this is ${PRETTY_NAME:-unknown})." >&2; exit 1; }
+    [ "$(dpkg --print-architecture)" = "arm64" ] || { echo "The 64-bit Raspberry Pi OS is needed." >&2; exit 1; }
+    dpkg -s streaminc-tv >/dev/null 2>&1 || { echo "Install streaminc first: sudo apt install ./Streaminc-pi-<version>.deb" >&2; exit 1; }
+  fi
+  ok "Raspberry Pi, Debian 13, streaminc installed"
+
+  say "Updating the system (this can take a few minutes)"
+  run env DEBIAN_FRONTEND=noninteractive apt-get update -q
+  run env DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y -q -o Dpkg::Options::=--force-confold
+  run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q unattended-upgrades
+  ok "up to date"
+
+  say "Security updates by themselves"
+  mkdir -p "$ROOT/etc/apt/apt.conf.d"
+  cat > "$ROOT/etc/apt/apt.conf.d/52streamincos-unattended" <<'CONF'
+// streamincOS: Debian's security and stable updates every night; reboot at 04:00 only when an update needs it.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Debian,codename=${distro_codename},label=Debian";
+        "origin=Debian,codename=${distro_codename}-updates";
+        "origin=Debian,codename=${distro_codename},label=Debian-Security";
+        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+        "origin=Raspberry Pi Foundation,codename=${distro_codename},label=Raspberry Pi Foundation";
+};
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+CONF
+  ok "every night; a reboot at 04:00 only when an update needs one"
+
+  say "Quiet boot, straight into streaminc"
+  config_set disable_splash 1
+  config_set disable_overscan 1
+  video_memory
+  cmdline_add "video=HDMI-A-1:1920x1080@60"
+  cmdline_add "video=HDMI-A-2:1920x1080@60"
+  cmdline_add "quiet"
+  cmdline_add "loglevel=3"
+  cmdline_add "logo.nologo"
+  cmdline_add "vt.global_cursor_default=0"
+  cmdline_add "consoleblank=0"
+  run systemctl set-default multi-user.target
+  if [ -z "$ROOT" ] && systemctl is-enabled -q display-manager.service 2>/dev/null; then
+    run systemctl disable display-manager.service
+    warn "the desktop no longer starts at boot (sudo systemctl enable display-manager to bring it back)"
+  fi
+  rm -f "$DATA/no-autostart"
+  run systemctl enable streaminc-tv.service
+  ok "streaminc starts on the TV at boot"
+
+  # What the system runs from: an SD card (mmcblk) or an SSD (NVMe HAT or USB).
+  local rootdev="${STREAMINCOS_ROOTDEV:-$(findmnt -no SOURCE / 2>/dev/null || true)}"
+  if [[ "$rootdev" == *mmcblk* ]]; then
+    say "Kind to the SD card and to power cuts"
+    mkdir -p "$ROOT/etc/systemd/journald.conf.d"
+    cat > "$ROOT/etc/systemd/journald.conf.d/streamincos.conf" <<'CONF'
+# streamincOS: the system log lives in memory (less SD card wear); streaminc keeps its own log on disk.
+[Journal]
+Storage=volatile
+RuntimeMaxUse=48M
+CONF
+    ok "system log in memory (SD card)"
+  else
+    say "Runs from an SSD (${rootdev:-?}): the system log stays on disk"
+    rm -f "$ROOT/etc/systemd/journald.conf.d/streamincos.conf"
+  fi
+  local fstab="$ROOT/etc/fstab"
+  if [ -f "$fstab" ] && grep -qE "^[^#].*[[:space:]]/[[:space:]]+ext4[[:space:]]" "$fstab" && \
+     ! grep -qE "^[^#].*[[:space:]]/[[:space:]]+ext4[[:space:]]+[^[:space:]]*noatime" "$fstab"; then
+    backup "$fstab"
+    sed -i -E "s|^([^#][^[:space:]]*[[:space:]]+/[[:space:]]+ext4[[:space:]]+)([^[:space:]]+)|\1\2,noatime|" "$fstab"
+    ok "no write on every file read (noatime)"
+  fi
+
+  say "Watchdog: the Pi restarts by itself if it ever hangs"
+  mkdir -p "$ROOT/etc/systemd/system.conf.d"
+  cat > "$ROOT/etc/systemd/system.conf.d/streamincos-watchdog.conf" <<'CONF'
+# streamincOS: the Pi's hardware watchdog; a hung system restarts by itself.
+[Manager]
+RuntimeWatchdogSec=15
+RebootWatchdogSec=2min
+CONF
+  ok "watchdog on"
+
+  mkdir -p "$DATA"
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$DATA/streamincos-setup"
+  say "Done. Restart the Pi to finish: sudo reboot"
+  echo "    After that it boots quietly straight into streaminc. Backups of changed files: *.before-streamincos"
+}
+
+# ---------------------------------------------------------------- everyday commands
+
+status() {
+  local v cma mode
+  v=$(dpkg-query -W -f='${Version}' streaminc-tv 2>/dev/null || echo "not installed")
+  cma=$(awk '/CmaTotal/ {printf "%d MB", $2/1024}' /proc/meminfo 2>/dev/null || true)
+  mode=$(cat /sys/class/drm/card*-HDMI-A-1/modes 2>/dev/null | head -1 || true)
+  echo "streaminc        $v ($(systemctl is-active streaminc-tv 2>/dev/null || true), at boot: $(systemctl is-enabled streaminc-tv 2>/dev/null || true))"
+  echo "system           $(. /etc/os-release && echo "$PRETTY_NAME"), kernel $(uname -r)"
+  echo "streamincOS      $( [ -f "$DATA/streamincos-setup" ] && echo "set up $(cat "$DATA/streamincos-setup")" || echo "not set up (sudo streamincos setup)")"
+  echo "video memory     ${cma:-?}    screen: ${mode:-?} (the Pi's output is set to 1080p)"
+  echo "temperature      $(vcgencmd measure_temp 2>/dev/null | cut -d= -f2 || echo ?)   $(vcgencmd get_throttled 2>/dev/null || true)"
+  echo "updates          $(systemctl is-enabled apt-daily-upgrade.timer 2>/dev/null || echo ?) (security updates every night)"
+}
+
+case "${1:-}" in
+  setup)   setup ;;
+  status)  status ;;
+  logs)    tail -n 100 /var/lib/streaminc/streaminc.log 2>/dev/null || sudo tail -n 100 /var/lib/streaminc/streaminc.log ;;
+  update)  need_root update
+           run env DEBIAN_FRONTEND=noninteractive apt-get update -q
+           run env DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y -q -o Dpkg::Options::=--force-confold
+           [ -f /run/reboot-required ] && echo "An update needs a restart: sudo reboot" || echo "Up to date." ;;
+  restart) need_root restart; run systemctl restart streaminc-tv ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

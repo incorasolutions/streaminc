@@ -43,6 +43,27 @@ on the TV, instead of the text login. On a machine with a desktop it doesn't tak
 streaminc-tv --window
 ```
 
+## streamincOS: make the Pi a streaminc box (phase 2)
+
+On a fresh **Raspberry Pi OS Lite 64-bit** (Debian 13), after installing the package:
+
+```bash
+sudo streamincos setup
+```
+
+Safe to run again; every file it changes is backed up next to it (`*.before-streamincos`). It:
+
+- updates the system, and turns on **automatic security updates** from Debian every night (a restart at 04:00 only
+  when an update needs one);
+- **quiet boot** like LibreELEC: no rainbow screen, no boot text or cursor; the screen at 1080p and 512 MB video memory;
+- on an SD card, keeps the system log in memory (less wear; on an SSD/NVMe HAT it stays on disk), and turns on the
+  Pi's **watchdog** (a hung Pi restarts by itself);
+- makes the Pi boot straight into streaminc (a desktop, if any, no longer starts at boot).
+
+Then `sudo reboot`. Everyday: `streamincos status`, `streamincos logs`, `sudo streamincos update`,
+`sudo streamincos restart`. A fully read-only system comes with the ready-made image (phase 3), which can give your
+settings their own partition.
+
 ## The remote
 
 | TV remote (HDMI-CEC) / keyboard | in the menus | while a video plays | in Live TV |
@@ -73,8 +94,7 @@ turn it on. A USB or Bluetooth remote/keyboard works as well.
   Back to the text login: `sudo systemctl disable --now streaminc-tv`.
 - On a Raspberry Pi the install sets the screen to 1080p (like LibreELEC; smooth on 4K TVs, the TV upscales):
   `video=HDMI-A-1:1920x1080@60` is added once to `/boot/firmware/cmdline.txt` (backup next to it); reboot once.
-- Coming next: a script that turns a fresh Pi into streamincOS (read-only system, quiet boot), then a ready
-  `streamincOS.img` to flash.
+- Coming next: a ready `streamincOS.img` to flash (with a read-only system).
 
 ## For developers
 

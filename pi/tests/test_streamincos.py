@@ -1,0 +1,106 @@
+"""streamincOS setup on a pretend Pi (real Raspberry Pi OS boot files), commands printed instead of run: what it
+changes, that it backs up, and that running it twice changes nothing more."""
+import os
+import shutil
+import subprocess
+
+import pytest
+
+PI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOL = os.path.join(PI, "debian", "streamincos")
+
+CMDLINE = ("console=serial0,115200 console=tty1 root=PARTUUID=ed4ce559-02 rootfstype=ext4 fsck.repair=yes rootwait "
+           "cfg80211.ieee80211_regdom=RO ds=nocloud;i=rpi-imager-1796036153967\n")
+CONFIG = """# For more options and information see http://rptl.io/configtxt
+dtparam=audio=on
+camera_auto_detect=1
+display_auto_detect=1
+auto_initramfs=1
+dtoverlay=vc4-kms-v3d
+max_framebuffers=2
+disable_fw_kms_setup=1
+arm_64bit=1
+disable_overscan=1
+arm_boost=1
+
+[cm4]
+otg_mode=1
+
+[all]
+"""
+FSTAB = """proc            /proc           proc    defaults          0       0
+PARTUUID=ed4ce559-01  /boot/firmware  vfat    defaults          0       2
+PARTUUID=ed4ce559-02  /               ext4    defaults          0       1
+"""
+
+
+def pretend_pi(tmp_path):
+    root = tmp_path / "pi"
+    (root / "boot/firmware").mkdir(parents=True)
+    (root / "etc").mkdir()
+    (root / "boot/firmware/cmdline.txt").write_text(CMDLINE)
+    (root / "boot/firmware/config.txt").write_text(CONFIG)
+    (root / "etc/fstab").write_text(FSTAB)
+    return root
+
+
+def run(root, *args, dev="/dev/mmcblk0p2"):
+    return subprocess.run(["bash", TOOL, *args], env={**os.environ, "STREAMINCOS_ROOT": str(root), "STREAMINCOS_DRY": "1",
+                                                     "STREAMINCOS_ROOTDEV": dev},
+                          capture_output=True, text=True, check=True).stdout
+
+
+def test_setup_changes_backs_up_and_repeats_safely(tmp_path):
+    root = pretend_pi(tmp_path)
+    out = run(root, "setup")
+    cmd = (root / "boot/firmware/cmdline.txt").read_text()
+    assert cmd.count("\n") == 1 and cmd.startswith(CMDLINE.strip())                    # still one line, nothing lost
+    for word in ("video=HDMI-A-1:1920x1080@60", "video=HDMI-A-2:1920x1080@60", "quiet", "loglevel=3",
+                 "logo.nologo", "vt.global_cursor_default=0", "consoleblank=0"):
+        assert f" {word}" in cmd, word
+    cfg = (root / "boot/firmware/config.txt").read_text()
+    assert "dtoverlay=vc4-kms-v3d,cma-512" in cfg and "\ndtoverlay=vc4-kms-v3d\n" not in cfg
+    assert "disable_splash=1" in cfg and cfg.count("disable_overscan=1") == 1            # an existing line is kept once
+    assert "[cm4]\notg_mode=1" in cfg                                                    # the rest untouched
+    fstab = (root / "etc/fstab").read_text()
+    assert "/               ext4    defaults,noatime" in fstab and "vfat    defaults          0" in fstab
+    for f in ("boot/firmware/cmdline.txt", "boot/firmware/config.txt", "etc/fstab"):    # originals kept
+        assert (root / (f + ".before-streamincos")).read_text() == {"boot/firmware/cmdline.txt": CMDLINE,
+                                                                    "boot/firmware/config.txt": CONFIG, "etc/fstab": FSTAB}[f]
+    assert "Storage=volatile" in (root / "etc/systemd/journald.conf.d/streamincos.conf").read_text()
+    assert "RuntimeWatchdogSec=15" in (root / "etc/systemd/system.conf.d/streamincos-watchdog.conf").read_text()
+    upg = (root / "etc/apt/apt.conf.d/52streamincos-unattended").read_text()
+    assert "Debian-Security" in upg and 'Automatic-Reboot-Time "04:00"' in upg
+    assert "RUN: systemctl enable streaminc-tv.service" in out and "full-upgrade" in out
+    assert "RUN: systemctl set-default multi-user.target" in out
+    assert (root / "var/lib/streaminc/streamincos-setup").exists()
+    # again: nothing new, the first backups stay the originals
+    before = {f: (root / f).read_text() for f in ("boot/firmware/cmdline.txt", "boot/firmware/config.txt", "etc/fstab")}
+    run(root, "setup")
+    assert {f: (root / f).read_text() for f in before} == before
+    assert (root / "boot/firmware/cmdline.txt.before-streamincos").read_text() == CMDLINE
+
+
+def test_a_video_line_the_owner_set_is_kept(tmp_path):
+    root = pretend_pi(tmp_path)
+    (root / "boot/firmware/cmdline.txt").write_text(CMDLINE.strip() + " video=HDMI-A-1:3840x2160@30\n")
+    run(root, "setup")
+    cmd = (root / "boot/firmware/cmdline.txt").read_text()
+    assert "video=HDMI-A-1:3840x2160@30" in cmd and "video=HDMI-A-1:1920x1080@60" not in cmd
+
+
+def test_help_and_shell_check():
+    r = subprocess.run(["bash", TOOL], capture_output=True, text=True)
+    assert r.returncode == 1 and "sudo streamincos setup" in r.stdout
+    if shutil.which("shellcheck"):
+        subprocess.run(["shellcheck", "-S", "warning", TOOL], check=True)
+    else:
+        pytest.skip("shellcheck not installed")
+
+
+def test_on_an_ssd_the_log_stays_on_disk(tmp_path):
+    """A Pi on an NVMe SSD HAT: no wear worry, the system log is kept (useful after a restart)."""
+    root = pretend_pi(tmp_path)
+    out = run(root, "setup", dev="/dev/nvme0n1p2")
+    assert "SSD" in out and not (root / "etc/systemd/journald.conf.d/streamincos.conf").exists()
+    assert "dtoverlay=vc4-kms-v3d,cma-512" in (root / "boot/firmware/config.txt").read_text()   # the rest as on an SD card

@@ -28,6 +28,8 @@ install -m 644 "$D/71-streaminc-cec.rules" "$R/usr/lib/udev/rules.d/71-streaminc
 install -m 644 "$D/cec-keymap.toml" "$R/usr/share/streaminc-tv/cec-keymap.toml"
 install -m 755 "$D/cec-setup" "$R/usr/lib/streaminc-tv/cec-setup"
 install -m 755 "$D/install-update" "$R/usr/lib/streaminc-tv/install-update"
+mkdir -p "$R/usr/sbin"
+install -m 755 "$D/streamincos" "$R/usr/sbin/streamincos"
 install -m 440 "$D/sudoers" "$R/etc/sudoers.d/streaminc-tv"
 install -m 644 "$HERE/README.md" "$R/usr/share/doc/streaminc-tv/README.md"
 for s in postinst prerm postrm; do install -m 755 "$D/$s" "$R/DEBIAN/$s"; done
