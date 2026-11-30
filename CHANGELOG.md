@@ -9,6 +9,13 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.43.0 (2026-11-30): restart and turn off from the menu (Pi)
+
+- **Pi**: the profile at the top right is now a button (→ past Settings, or Menu on the remote): **Switch profile,
+  Restart streaminc, Restart the box, Turn off the box** (the last two ask for OK twice). Restarting and turning
+  off are allowed for streaminc by a narrow sudo rule (only those two commands), shown only on the TV box itself.
+- Only the Pi package and the bridge's app folder change; the other apps and the bridge program stay 0.40.1.
+
 ## v0.42.0 (2026-11-30): subtitle background, the streaminc boot logo, updates through the bridge again (Pi)
 
 - **Subtitle background and size** in the player's **⚙**: Outline, Shadow, **Dark box** or **Black box** behind

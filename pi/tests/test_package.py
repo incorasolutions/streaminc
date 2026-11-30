@@ -35,7 +35,8 @@ def test_purge_keeps_the_box_settings():
 def test_update_helper_only_installs_streaminc():
     s = open(os.path.join(D, "install-update")).read()
     assert '"streaminc-tv"' in s and "dpkg-deb -f" in s and '[ "$#" -eq 0 ]' in s
-    assert open(os.path.join(D, "sudoers")).read().strip().endswith("NOPASSWD: /usr/lib/streaminc-tv/install-update")
+    rule = open(os.path.join(D, "sudoers")).read().strip().splitlines()[-1]
+    assert rule == "streaminc ALL=(root) NOPASSWD: /usr/lib/streaminc-tv/install-update, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff"
 
 
 @pytest.mark.skipif(not shutil.which("dpkg-deb"), reason="needs dpkg-deb")

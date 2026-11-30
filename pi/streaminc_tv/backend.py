@@ -37,6 +37,15 @@ def same_language(a: str, b: str) -> bool:
     return False
 
 
+def _on_the_box() -> bool:
+    """Running as the TV box's own user (the streaminc service), not in a window on a PC."""
+    import getpass
+    try:
+        return getpass.getuser() == "streaminc" and os.path.exists("/usr/lib/streaminc-tv/install-update")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def version_tuple(v: str) -> tuple:
     out = []
     for part in (v or "0").split("."):
@@ -232,6 +241,26 @@ class Backend(QObject):
                 raise RuntimeError("Couldn't start the install: " + (res.stderr.strip() or f"code {res.returncode}"))
             return {"version": pi.get("versionName", "")}
         return self._run(go)
+
+    # ---------------------------------------------------------------- the box: restart streaminc, restart / turn off
+
+    canPower = Property(bool, lambda s: _on_the_box(), constant=True)
+
+    @Slot()
+    def restartApp(self):
+        """streaminc quits; the service starts it again at once (on the TV box)."""
+        from PySide6.QtCore import QCoreApplication
+        QCoreApplication.exit(0)
+
+    @Slot(str)
+    def power(self, action: str):
+        """Restart ("reboot") or turn off ("poweroff") the box: allowed for the streaminc user by sudoers."""
+        if action not in ("reboot", "poweroff") or not _on_the_box():
+            return
+        try:
+            subprocess.Popen(["sudo", "-n", "/usr/bin/systemctl", action], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
 
     @Slot(result=float)
     def now(self) -> float:

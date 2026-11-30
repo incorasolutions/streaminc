@@ -28,6 +28,8 @@ of it while a video plays (the way Pi media players play video).
 - **Updates** come from your bridge (Settings → Update), installed by apt: update the bridge with the newest
   `streaminc-source.zip` (or let it fetch apps from GitHub Releases), and the box offers the new version.
 - Subtitle background (Dark box, Black box…) and size: the player's ⚙ menu.
+- **Switch profile, Restart streaminc, Restart / Turn off the box**: the button at the top right (→ past Settings,
+  or Menu).
 
 ## Install (Raspberry Pi OS Lite 64-bit, "trixie", or Debian 13+)
 

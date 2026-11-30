@@ -78,7 +78,8 @@ steps = [
     (2500, lambda: (check("profiles first", page() == "ProfilesPage", page()), shot("01-profiles"))),
     (0, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                  # Ana (Kids)
     (1500, lambda: (check("kids home", page() == "HomePage" and backend.profileKids, page()), shot("02-home-kids"))),
-    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 3), key(Qt.Key_Return))),               # Settings
+    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 4), key(Qt.Key_Return))),               # → past Settings: the box menu
+    (800, lambda: (shot("02b-box-menu"), key(Qt.Key_Escape), key(Qt.Key_Left), key(Qt.Key_Return))),   # close it; Settings
     (800, lambda: (check("settings", page() == "SettingsPage", page()), shot("03-settings"))),
     (0, lambda: key(Qt.Key_Return)),                                                         # Profile: switch
     (800, lambda: (check("switch profile", page() == "ProfilesPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),
