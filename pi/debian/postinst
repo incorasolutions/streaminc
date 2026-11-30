@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+  if ! getent passwd streaminc >/dev/null; then
+    adduser --system --group --home /var/lib/streaminc --shell /usr/sbin/nologin --gecos "streaminc on the TV" streaminc >/dev/null
+  fi
+  for g in video render input audio; do
+    getent group "$g" >/dev/null && adduser streaminc "$g" >/dev/null 2>&1 || true
+  done
+  # Settings, the pairing key and certificates live here; never removed (not even on purge).
+  mkdir -p /var/lib/streaminc
+  chown streaminc:streaminc /var/lib/streaminc
+  chmod 700 /var/lib/streaminc
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  # Boot straight into streaminc, unless this machine has a desktop (then start it with: streaminc-tv --window).
+  if [ -z "$2" ] && ! systemctl is-enabled -q display-manager.service 2>/dev/null; then
+    systemctl enable streaminc-tv.service >/dev/null 2>&1 || true
+  fi
+  if systemctl is-enabled -q streaminc-tv.service 2>/dev/null; then
+    systemctl restart streaminc-tv.service >/dev/null 2>&1 || true
+  fi
+fi
+exit 0

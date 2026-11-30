@@ -1,0 +1,32 @@
+[Unit]
+Description=streaminc on the TV
+Documentation=file:///usr/share/doc/streaminc-tv/README.md
+After=systemd-user-sessions.service network-online.target sound.target
+Wants=network-online.target
+# streaminc takes the TV screen (tty1) instead of the text login.
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+User=streaminc
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+SupplementaryGroups=video render input audio
+Environment=STREAMINC_HOME=/var/lib/streaminc
+WorkingDirectory=/var/lib/streaminc
+# The TV remote over HDMI (kernel CEC + our keymap), as root, before the app starts.
+ExecStartPre=+/usr/lib/streaminc-tv/cec-setup
+ExecStart=/usr/bin/streaminc-tv
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

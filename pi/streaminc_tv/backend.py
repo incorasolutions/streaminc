@@ -1,0 +1,226 @@
+"""What the screens (QML) talk to: every bridge call runs in the background and answers through a `Reply`
+(finished(ok, json)), so the screen never freezes. Pictures and video go through the box's own relay."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
+
+from . import VERSION
+from .bridge import Bridge, BridgeError, home_url
+
+# Two- and three-letter codes of the same language (mpv reports what the file says: "ru", "rus", "Russian"…).
+_LANG = {"ro": "rum ron romanian", "ru": "rus russian", "en": "eng english", "uk": "ukr ukrainian", "fr": "fre fra french",
+         "de": "ger deu german", "es": "spa spanish", "it": "ita italian", "hu": "hun hungarian", "pl": "pol polish",
+         "pt": "por portuguese", "tr": "tur turkish", "bg": "bul bulgarian", "sr": "srp serbian", "hr": "hrv croatian",
+         "cs": "cze ces czech", "nl": "dut nld dutch", "el": "gre ell greek", "ja": "jpn japanese", "ko": "kor korean",
+         "zh": "chi zho chinese", "ar": "ara arabic", "he": "heb hebrew", "sv": "swe swedish", "fi": "fin finnish",
+         "da": "dan danish", "no": "nor nob norwegian", "md": "mol rum ron moldovan"}
+
+
+def same_language(a: str, b: str) -> bool:
+    a, b = (a or "").strip().lower(), (b or "").strip().lower()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    for k, v in _LANG.items():
+        names = {k, *v.split()}
+        if a in names and b in names:
+            return True
+    return False
+
+
+def version_tuple(v: str) -> tuple:
+    out = []
+    for part in (v or "0").split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        out.append(int(digits or 0))
+    return tuple(out)
+
+
+class Reply(QObject):
+    finished = Signal(bool, str)     # ok, JSON (or the error message)
+
+
+class Backend(QObject):
+    _deliver = Signal(QObject, bool, str)
+    stateChanged = Signal()
+
+    def __init__(self, bridge: Bridge, device_name: str | None = None):
+        super().__init__()
+        self.bridge = bridge
+        self.device = device_name or bridge.store.get("deviceName") or f"streaminc box ({socket.gethostname()})"
+        self.pool = ThreadPoolExecutor(6)
+        self._live: set[Reply] = set()
+        self._deliver.connect(self._on_deliver, Qt.QueuedConnection)
+        self._health: dict = {}
+
+    # ---------------------------------------------------------------- background calls
+
+    def _run(self, fn) -> Reply:
+        reply = Reply()
+        self._live.add(reply)
+
+        def work():
+            try:
+                result = fn()
+                self._deliver.emit(reply, True, json.dumps(result))
+            except BridgeError as e:
+                self._deliver.emit(reply, False, str(e))
+            except Exception as e:  # noqa: BLE001
+                self._deliver.emit(reply, False, f"{e.__class__.__name__}: {e}")
+        self.pool.submit(work)
+        return reply
+
+    def _on_deliver(self, reply: Reply, ok: bool, payload: str):
+        reply.finished.emit(ok, payload)
+        self._live.discard(reply)
+        reply.deleteLater()
+
+    @Slot(str, str, str, result=QObject)
+    def request(self, method: str, path: str, body: str = "") -> Reply:
+        data = json.loads(body) if body else None
+        return self._run(lambda: self.bridge.call(method, path, json=data, timeout=120 if method != "GET" else 45))
+
+    @Slot(str, result=QObject)
+    def get(self, path: str) -> Reply:
+        return self.request("GET", path, "")
+
+    # ---------------------------------------------------------------- connecting
+
+    def _remember(self, h: dict) -> dict:
+        self._health = h
+        self.stateChanged.emit()
+        return {**h, "route": self.bridge.route, "secureError": self.bridge.secure_error}
+
+    @Slot(result=QObject)
+    def connectBridge(self) -> Reply:
+        return self._run(lambda: self._remember(self.bridge.connect(self.device)))
+
+    @Slot(str, str, result=QObject)
+    def pair(self, address: str, key: str) -> Reply:
+        """At home with the bridge's address and its key (the owner's), like the TV app's setup."""
+        def go():
+            self.bridge.store.set(bridgeUrl=home_url(address), apiKey=key.strip())
+            return self._remember(self.bridge.connect(self.device))
+        return self._run(go)
+
+    @Slot(str, str, result=QObject)
+    def join(self, address: str, code: str) -> Reply:
+        def go():
+            self.bridge.join(address, code, self.device)
+            return self._remember(self.bridge.connect(self.device))
+        return self._run(go)
+
+    @Slot()
+    def forget(self):
+        """Unpair this box (only here: nothing on the server is touched)."""
+        s = self.bridge.store
+        for k in ("apiKey", "deviceKey", "deviceCert", "bridgeCa", "remoteHost", "remotePort", "activeHost", "activePort",
+                  "lastRoute", "profileId", "profileName", "profileKids"):
+            s.data.pop(k, None)
+        s.set()
+        self.bridge.route = ""
+        self._health = {}
+        self.stateChanged.emit()
+
+    configured = Property(bool, lambda s: bool(s.bridge.url and s.bridge.key), notify=stateChanged)
+    route = Property(str, lambda s: s.bridge.route, notify=stateChanged)
+    health = Property(str, lambda s: json.dumps(s._health), notify=stateChanged)
+    version = Property(str, lambda s: VERSION, constant=True)
+    deviceName = Property(str, lambda s: s.device, constant=True)
+    bridgeAddress = Property(str, lambda s: s.bridge.url, notify=stateChanged)
+
+    # ---------------------------------------------------------------- profiles
+
+    @Slot(str)
+    def useProfile(self, profile_json: str):
+        self.bridge.switch_profile(json.loads(profile_json))
+        self.stateChanged.emit()
+
+    profileId = Property(str, lambda s: s.bridge.profile or "main", notify=stateChanged)
+    profileName = Property(str, lambda s: s.bridge.store.get("profileName", ""), notify=stateChanged)
+    profileKids = Property(bool, lambda s: bool(s.bridge.store.get("profileKids")), notify=stateChanged)
+
+    # ---------------------------------------------------------------- pictures, video, progress
+
+    @Slot(str, result=str)
+    def asset(self, path: str) -> str:
+        return self.bridge.asset(path)
+
+    @Slot(str, result=str)
+    def relay(self, path: str) -> str:
+        return self.bridge.relay_url(path)
+
+    @Slot(str, float, float)
+    def saveProgress(self, target_json: str, position_s: float, duration_s: float):
+        target = json.loads(target_json)
+        if not target.get("id") or duration_s <= 0:
+            return
+        self._run(lambda: self.bridge.save_progress(target, int(position_s * 1000), int(duration_s * 1000)) or {})
+
+    @Slot(str, str, result=bool)
+    def sameLanguage(self, a: str, b: str) -> bool:
+        return same_language(a, b)
+
+    # ---------------------------------------------------------------- this box's own settings
+
+    @Slot(str, result=str)
+    def setting(self, key: str) -> str:
+        v = self.bridge.store.get("ui." + key, "")
+        return v if isinstance(v, str) else json.dumps(v)
+
+    @Slot(str, str)
+    def setSetting(self, key: str, value: str):
+        self.bridge.store.set(**{"ui." + key: value})
+
+    # ---------------------------------------------------------------- updates (from the bridge, installed by apt)
+
+    @Slot(result=QObject)
+    def checkUpdate(self) -> Reply:
+        """{"available": bool, "version": "0.38.1"}: the bridge's newer streaminc for this box, if any."""
+        def go():
+            apps = self.bridge.call("GET", "/api/apps")
+            pi = apps.get("pi") or {}
+            newer = bool(pi.get("versionName")) and version_tuple(pi["versionName"]) > version_tuple(VERSION)
+            return {"available": newer and os.path.exists("/usr/lib/streaminc-tv/install-update"), "version": pi.get("versionName", ""),
+                    "newer": newer}
+        return self._run(go)
+
+    @Slot(result=QObject)
+    def installUpdate(self) -> Reply:
+        """Download through the bridge (secure connection), check SHA-256, and let apt install it (streaminc restarts)."""
+        def go():
+            pi = (self.bridge.call("GET", "/api/apps").get("pi") or {})
+            if not pi.get("url"):
+                raise RuntimeError("The bridge has no update for this box.")
+            folder = os.path.join(os.path.dirname(self.bridge.store.path), "update")
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            path = os.path.join(folder, "streaminc-tv.deb")
+            h = hashlib.sha256()
+            with self.bridge.http().stream("GET", self.bridge.base() + pi["url"], headers=self.bridge.headers(), timeout=600) as r:
+                if r.status_code != 200:
+                    raise RuntimeError(f"Download failed (HTTP {r.status_code}).")
+                with open(path, "wb") as f:
+                    for chunk in r.iter_bytes(1 << 20):
+                        h.update(chunk)
+                        f.write(chunk)
+            if pi.get("sha256") and h.hexdigest() != pi["sha256"]:
+                os.remove(path)
+                raise RuntimeError("The download was damaged (checksum). Try again.")
+            res = subprocess.run(["sudo", "-n", "/usr/lib/streaminc-tv/install-update"], capture_output=True, text=True, timeout=60)
+            if res.returncode != 0:
+                raise RuntimeError("Couldn't start the install: " + (res.stderr.strip() or f"code {res.returncode}"))
+            return {"version": pi.get("versionName", "")}
+        return self._run(go)
+
+    @Slot(result=float)
+    def now(self) -> float:
+        return time.time()

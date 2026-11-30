@@ -1,0 +1,32 @@
+#!/bin/sh
+# HDMI-CEC for streaminc (no libcec: the kernel's CEC support, as on LibreELEC):
+#  - this box introduces itself to the TV as a player named "streaminc" and asks to be shown,
+#  - the TV remote's buttons become keys through /usr/share/streaminc-tv/cec-keymap.toml.
+# Never fails: without CEC (or with the TV off) streaminc still starts.
+KEYMAP=/usr/share/streaminc-tv/cec-keymap.toml
+command -v cec-ctl >/dev/null 2>&1 || exit 0
+for dev in /dev/cec*; do
+  [ -e "$dev" ] || continue
+  if ! timeout 10 cec-ctl -d "$dev" --playback --osd-name streaminc >/dev/null 2>&1; then
+    echo "streaminc CEC: $dev could not be set up"; continue
+  fi
+  pa=$(timeout 5 cec-ctl -d "$dev" 2>/dev/null | sed -n 's/.*Physical Address *: *\([0-9a-f.]*\).*/\1/p' | head -n1)
+  timeout 5 cec-ctl -d "$dev" --to 0 --image-view-on >/dev/null 2>&1 || true
+  echo "streaminc CEC: $dev ready (physical address ${pa:-unknown})"
+  if [ -n "$pa" ] && [ "$pa" != "f.f.f.f" ]; then
+    timeout 5 cec-ctl -d "$dev" --to 15 --active-source phys-addr="$pa" >/dev/null 2>&1 || true
+  fi
+done
+if command -v ir-keytable >/dev/null 2>&1; then
+  for rc in /sys/class/rc/rc*; do
+    [ -e "$rc/uevent" ] || continue
+    if grep -q '^NAME=rc-cec$' "$rc/uevent" 2>/dev/null; then
+      if ir-keytable -s "$(basename "$rc")" -c -w "$KEYMAP" >/dev/null 2>&1; then
+        echo "streaminc CEC: remote keymap loaded on $(basename "$rc")"
+      else
+        echo "streaminc CEC: keymap not loaded on $(basename "$rc") (the app still understands the remote)"
+      fi
+    fi
+  done
+fi
+exit 0

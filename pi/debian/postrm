@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+# /var/lib/streaminc (this box's settings and pairing) is kept on purpose.
+systemctl daemon-reload >/dev/null 2>&1 || true
+exit 0

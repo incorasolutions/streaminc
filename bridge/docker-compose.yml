@@ -1,0 +1,19 @@
+# Run from inside this folder:   docker compose up -d --build      (or use ../update-streaminc.sh)
+# Then open http://YOUR-SERVER-IP:8787 in a browser and fill in the settings there.
+# Settings are stored in ./config/settings.json, so this file never needs credentials.
+services:
+  streaminc:
+    build:
+      context: .
+      network: host            # build with the host's DNS (avoids pip "name resolution" errors)
+    image: streaminc-bridge
+    container_name: streaminc
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+      - "8788:8788"                               # secure connection (only paired Streaminc apps get in)
+    volumes:
+      - ./config:/config                          # settings from the web page (keep this)
+      - ../android:/apps:ro                       # app updates (TV, phone, Windows) offered to your devices
+      # Your media folders are NOT listed here: they live in docker-compose.override.yml next to this file
+      # (Docker Compose reads it automatically, and updates never overwrite it). See the example file.

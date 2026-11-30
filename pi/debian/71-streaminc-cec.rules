@@ -1,0 +1,2 @@
+# streaminc: when the HDMI-CEC remote appears (e.g. the TV was switched on later), load the streaminc keymap.
+ACTION=="add", SUBSYSTEM=="rc", ENV{NAME}=="rc-cec", RUN+="/usr/lib/streaminc-tv/cec-setup"

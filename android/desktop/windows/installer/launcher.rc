@@ -1,0 +1,20 @@
+1 ICON "streaminc.ico"
+1 VERSIONINFO
+FILEVERSION 0,0,0,0
+PRODUCTVERSION 0,0,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Streaminc"
+      VALUE "FileDescription", "Streaminc"
+      VALUE "ProductName", "Streaminc"
+      VALUE "OriginalFilename", "Streaminc.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

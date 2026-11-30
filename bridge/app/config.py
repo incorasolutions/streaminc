@@ -1,0 +1,235 @@
+"""Configuration.
+
+Values come from environment variables (docker-compose) first, then from
+/config/settings.json, which the web setup page at http://SERVER:8787/ writes.
+The file wins, so rebuilding or updating the container never loses your settings.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+def _parse_mappings(raw: str) -> list[tuple[str, str]]:
+    """PATH_MAPPINGS="/downloads=/data/downloads;/movies=/data/media/movies".
+
+    Left side: a path as Radarr/Sonarr/qBittorrent report it.
+    Right side: where the same folder is mounted inside the bridge container.
+    """
+    out: list[tuple[str, str]] = []
+    for part in raw.replace("\n", ";").split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise ValueError(f"Bad PATH_MAPPINGS entry {part!r}, expected remote=local")
+        remote, local = part.split("=", 1)
+        out.append((remote.strip().rstrip("/") or "/", local.strip().rstrip("/") or "/"))
+    # Longest prefix first so nested mappings win.
+    out.sort(key=lambda m: len(m[0]), reverse=True)
+    return out
+
+
+@dataclass
+class Settings:
+    api_key: str = field(default_factory=lambda: _env("BRIDGE_API_KEY"))
+
+    radarr_url: str = field(default_factory=lambda: _env("RADARR_URL").rstrip("/"))
+    radarr_key: str = field(default_factory=lambda: _env("RADARR_API_KEY"))
+    sonarr_url: str = field(default_factory=lambda: _env("SONARR_URL").rstrip("/"))
+    sonarr_key: str = field(default_factory=lambda: _env("SONARR_API_KEY"))
+
+    qbit_url: str = field(default_factory=lambda: _env("QBIT_URL").rstrip("/"))
+    qbit_user: str = field(default_factory=lambda: _env("QBIT_USERNAME"))
+    qbit_pass: str = field(default_factory=lambda: _env("QBIT_PASSWORD"))
+    # qBittorrent >= 5.2: WebUI > API Key. When set, username/password are not used.
+    qbit_api_key: str = field(default_factory=lambda: _env("QBIT_API_KEY"))
+
+    tmdb_key: str = field(default_factory=lambda: _env("TMDB_API_KEY"))
+    # Country for "In cinemas", "Popular on Netflix…" (ISO code: US, GB, DE, RO…)
+    tmdb_region: str = field(default_factory=lambda: _env("TMDB_REGION", "US").upper())
+    tmdb_language: str = field(default_factory=lambda: _env("TMDB_LANGUAGE", "en-US"))
+    # Stremio subtitle add-ons (manifest URLs, one per line). OpenSubtitles v3 by default.
+    subtitle_addons: str = field(default_factory=lambda: _env(
+        "SUBTITLE_ADDONS", "https://opensubtitles-v3.strem.io/manifest.json"))
+    # Built-in Romanian subtitle sites (comma list): regielive, titrari, subtitrarinoi
+    romanian_sources: str = field(default_factory=lambda: _env("ROMANIAN_SOURCES", "regielive,titrari,subtitrarinoi"))
+    # Subs.ro official API key (free, from your subs.ro account) — enables the Subs.ro source.
+    subsro_api_key: str = field(default_factory=lambda: _env("SUBSRO_API_KEY"))
+
+    # Defaults used when the app adds something new to Radarr/Sonarr.
+    # Empty = use the first root folder / quality profile the *arr reports.
+    radarr_root: str = field(default_factory=lambda: _env("RADARR_ROOT_FOLDER"))
+    radarr_profile: str = field(default_factory=lambda: _env("RADARR_QUALITY_PROFILE"))
+    sonarr_root: str = field(default_factory=lambda: _env("SONARR_ROOT_FOLDER"))
+    sonarr_profile: str = field(default_factory=lambda: _env("SONARR_QUALITY_PROFILE"))
+
+    path_mappings: list[tuple[str, str]] = field(
+        default_factory=lambda: _parse_mappings(_env("PATH_MAPPINGS"))
+    )
+
+    # MDBList API key (free, mdblist.com → Preferences → API): Rotten Tomatoes, Metacritic, Letterboxd scores.
+    mdblist_key: str = field(default_factory=lambda: _env("MDBLIST_API_KEY"))
+
+    # Live TV: Tvheadend server (e.g. http://192.168.1.20:9981), its user, and the stream profile
+    # ("pass" = untouched MPEG-TS; or a transcoding profile such as "webtv-h264-aac-mpegts").
+    tvh_url: str = field(default_factory=lambda: _env("TVH_URL").rstrip("/"))
+    tvh_user: str = field(default_factory=lambda: _env("TVH_USERNAME"))
+    tvh_pass: str = field(default_factory=lambda: _env("TVH_PASSWORD"))
+    tvh_profile: str = field(default_factory=lambda: _env("TVH_PROFILE", "pass"))
+    # For channels the TV can't decode: "" = automatic (a transcoding profile from Tvheadend), "off", or a name.
+    tvh_fallback: str = field(default_factory=lambda: _env("TVH_FALLBACK_PROFILE"))
+
+    # Music add-on: a Subsonic-compatible server (aurral, Navidrome…), e.g. http://192.168.1.20:3001
+    music_url: str = field(default_factory=lambda: _env("MUSIC_URL").rstrip("/"))
+    music_user: str = field(default_factory=lambda: _env("MUSIC_USERNAME"))
+    music_pass: str = field(default_factory=lambda: _env("MUSIC_PASSWORD"))
+    # aurral's personal API key: music requests (Get album / Follow artist) go to aurral.
+    music_api_key: str = field(default_factory=lambda: _env("MUSIC_API_KEY"))
+
+
+    # Remote access (optional): the public name of your home (DDNS) and the port your router forwards to 8788.
+    remote_host: str = field(default_factory=lambda: _env("REMOTE_HOST"))
+    remote_port: str = field(default_factory=lambda: _env("REMOTE_PORT", "8788"))
+    # Optional: let the bridge keep a free DuckDNS name pointing at your home (sub-domain + token from duckdns.org).
+    duckdns_domain: str = field(default_factory=lambda: _env("DUCKDNS_DOMAIN"))
+    duckdns_token: str = field(default_factory=lambda: _env("DUCKDNS_TOKEN"))
+    # Optional: your own DDNS provider's update link (No-IP, Dynu, FreeDNS, your router's provider…), called every
+    # 5 minutes; {ip} is replaced by your home's public address. Leave empty when your router already updates it.
+    ddns_update_url: str = field(default_factory=lambda: _env("DDNS_UPDATE_URL"))
+
+    # Download quality limit for every source: 720-1080 (default), max1080, 1080, 720 or any.
+    quality_range: str = field(default_factory=lambda: _env("QUALITY_RANGE", "720-1080"))
+    # Preferred audio language (e.g. "ru" for Russian dubbed): releases that contain it are chosen first. "" = none.
+    audio_language: str = field(default_factory=lambda: _env("AUDIO_LANGUAGE", ""))
+
+    # Automatic intro/credits detection: "on" (default) or "off".
+    auto_detect: str = field(default_factory=lambda: _env("AUTO_DETECT", "on"))
+
+    # How long a stream request waits for missing pieces before giving up.
+    stream_wait_seconds: int = field(
+        default_factory=lambda: int(_env("STREAM_WAIT_SECONDS", "900"))
+    )
+
+    def map_path(self, remote: str) -> str:
+        """Translate a path reported by an *arr / qBittorrent into a local path."""
+        if not remote:
+            return remote
+        norm = remote.replace("\\", "/")
+        for src, dst in self.path_mappings:
+            if norm == src or norm.startswith(src.rstrip("/") + "/") or src == "/":
+                rest = norm[len(src):] if src != "/" else norm
+                return (dst.rstrip("/") + "/" + rest.lstrip("/")) if rest.strip("/") else dst
+        return norm
+
+
+# Settings editable from the web page: name -> (env var, kind)
+EDITABLE: dict[str, tuple[str, str]] = {
+    "api_key": ("BRIDGE_API_KEY", "secret"),
+    "radarr_url": ("RADARR_URL", "url"),
+    "radarr_key": ("RADARR_API_KEY", "secret"),
+    "sonarr_url": ("SONARR_URL", "url"),
+    "sonarr_key": ("SONARR_API_KEY", "secret"),
+    "qbit_url": ("QBIT_URL", "url"),
+    "qbit_api_key": ("QBIT_API_KEY", "secret"),
+    "qbit_user": ("QBIT_USERNAME", "str"),
+    "qbit_pass": ("QBIT_PASSWORD", "secret"),
+    "tmdb_key": ("TMDB_API_KEY", "secret"),
+    "tmdb_region": ("TMDB_REGION", "upper"),
+    "tmdb_language": ("TMDB_LANGUAGE", "str"),
+    "subtitle_addons": ("SUBTITLE_ADDONS", "str"),
+    "romanian_sources": ("ROMANIAN_SOURCES", "str"),
+    "subsro_api_key": ("SUBSRO_API_KEY", "secret"),
+    "radarr_root": ("RADARR_ROOT_FOLDER", "str"),
+    "radarr_profile": ("RADARR_QUALITY_PROFILE", "str"),
+    "sonarr_root": ("SONARR_ROOT_FOLDER", "str"),
+    "sonarr_profile": ("SONARR_QUALITY_PROFILE", "str"),
+    "path_mappings": ("PATH_MAPPINGS", "mappings"),
+    "stream_wait_seconds": ("STREAM_WAIT_SECONDS", "int"),
+    "auto_detect": ("AUTO_DETECT", "str"),
+    "mdblist_key": ("MDBLIST_API_KEY", "secret"),
+    "tvh_url": ("TVH_URL", "url"),
+    "tvh_user": ("TVH_USERNAME", "str"),
+    "tvh_pass": ("TVH_PASSWORD", "secret"),
+    "tvh_profile": ("TVH_PROFILE", "str"),
+    "tvh_fallback": ("TVH_FALLBACK_PROFILE", "str"),
+    "music_url": ("MUSIC_URL", "url"),
+    "music_user": ("MUSIC_USERNAME", "str"),
+    "music_pass": ("MUSIC_PASSWORD", "secret"),
+    "music_api_key": ("MUSIC_API_KEY", "secret"),
+    "remote_host": ("REMOTE_HOST", "host"),
+    "remote_port": ("REMOTE_PORT", "port"),
+    "duckdns_domain": ("DUCKDNS_DOMAIN", "str"),
+    "duckdns_token": ("DUCKDNS_TOKEN", "secret"),
+    "ddns_update_url": ("DDNS_UPDATE_URL", "secret"),
+    "quality_range": ("QUALITY_RANGE", "str"),
+    "audio_language": ("AUDIO_LANGUAGE", "str"),
+}
+
+CONFIG_FILE = os.environ.get("CONFIG_FILE", "/config/settings.json")
+
+
+def mappings_to_text(m: list[tuple[str, str]]) -> str:
+    return ";".join(f"{a}={b}" for a, b in sorted(m, key=lambda x: x[0]))
+
+
+def export(s: "Settings") -> dict:
+    out = {}
+    for name, (_, kind) in EDITABLE.items():
+        v = getattr(s, name)
+        out[name] = mappings_to_text(v) if kind == "mappings" else v
+    return out
+
+
+def apply(s: "Settings", values: dict) -> None:
+    """Validate first, then update the shared settings object in place."""
+    clean = {}
+    for name, raw in values.items():
+        if name not in EDITABLE:
+            continue
+        kind = EDITABLE[name][1]
+        v = "" if raw is None else str(raw).strip()
+        if kind == "url":
+            v = v.rstrip("/")
+            if v and not v.startswith(("http://", "https://")):
+                v = "http://" + v
+        elif kind == "upper":
+            v = v.upper()
+        elif kind == "host":  # "https://myhome.duckdns.org:8788/" -> "myhome.duckdns.org"
+            v = v.split("://")[-1].split("/")[0].split(":")[0].strip().lower()
+        elif kind == "port":
+            v = v or "8788"
+            if not v.isdigit() or not 1 <= int(v) <= 65535:
+                raise ValueError("Remote port must be a number between 1 and 65535")
+        elif kind == "int":
+            v = int(v or 900)
+        elif kind == "mappings":
+            v = _parse_mappings(v)
+        clean[name] = v
+    for name, v in clean.items():
+        setattr(s, name, v)
+
+
+def load(path: str = CONFIG_FILE) -> "Settings":
+    s = Settings()
+    if os.path.isfile(path):
+        with open(path) as f:
+            apply(s, json.load(f))
+    return s
+
+
+def save(s: "Settings", path: str = CONFIG_FILE) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(export(s), f, indent=2)
+    os.chmod(tmp, 0o600)  # contains API keys
+    os.replace(tmp, path)
+
+
+settings = load()

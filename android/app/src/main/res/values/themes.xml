@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Streaminc" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/navy</item>
+        <item name="android:colorAccent">#FF8DB4FF</item>
+    </style>
+</resources>

@@ -1,0 +1,2 @@
+# streaminc may install its own updates (the script checks the package is streaminc-tv), nothing else.
+streaminc ALL=(root) NOPASSWD: /usr/lib/streaminc-tv/install-update

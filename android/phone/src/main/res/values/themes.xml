@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.StreamincPhone" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0A1530</item>
+        <item name="android:statusBarColor">#FF060C1C</item>
+        <item name="android:navigationBarColor">#FF060C1C</item>
+        <item name="android:colorAccent">#FF8DB4FF</item>
+    </style>
+</resources>

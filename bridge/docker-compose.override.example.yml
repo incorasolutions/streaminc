@@ -1,0 +1,12 @@
+# Copy to docker-compose.override.yml and change the LEFT side of each line to your real folders.
+# Right side = the path your Radarr/Sonarr/qBittorrent containers use for the same folder.
+# Read-only (:ro): the bridge can never delete or change your files.
+# Keep everything under ONE mount (e.g. /mnt/media/...) so hardlinks keep working.
+services:
+  streaminc:
+    volumes:
+      - /mnt/media/downloads:/downloads:ro
+      - /mnt/media/movies:/movies:ro
+      - /mnt/media/series:/tv:ro
+      - /mnt/media/kids_movies:/kmovies:ro
+      - /mnt/media/kids_series:/kids:ro

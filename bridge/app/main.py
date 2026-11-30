@@ -1,0 +1,2986 @@
+"""Streaminc bridge: a small HTTP API between the TV app and Radarr / Sonarr / qBittorrent.
+
+Rules this service follows:
+  * Searching, grabbing and importing go through Radarr / Sonarr only.
+  * Video is served straight from the folders Radarr / Sonarr / qBittorrent already use.
+  * It never deletes, moves or removes anything. Torrents keep seeding.
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import os.path as _os_path
+import time
+from typing import Any
+
+import httpx
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
+
+from . import chapters as chap
+from . import detect
+from . import ratings as ext_ratings
+from . import tvheadend as tvh_mod
+from . import music as music_mod
+from . import music_requests as mreq
+from . import discover as discovery
+from . import libraries as libs
+from . import meta as tmeta
+from . import streaming
+from . import subtitles as subs
+from .arr import ArrClient, ArrError, pick_image
+from . import config as cfg
+from . import setup_page
+from . import users as users_mod
+from . import tls as tls_mod
+from . import remote as remote_mod
+from . import audio, quality
+from . import profiles as profiles_mod
+from . import watch as watch_mod
+from . import appupdates
+from .config import settings
+from .qbit import QbitClient, QbitError
+
+VERSION = "0.39.0"
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    await _start_detection()  # defined further down
+    await _start_gate()       # secure connection (TLS gate), defined further down
+    duck_task = asyncio.create_task(_duckdns_loop())
+    yield
+    duck_task.cancel()
+    if _gate is not None:
+        await _gate.stop()
+
+
+app = FastAPI(title="Streaminc bridge", version=VERSION, lifespan=_lifespan)
+
+
+
+def make_clients(s) -> tuple[ArrClient, ArrClient, QbitClient, discovery.Tmdb]:
+    return (
+        ArrClient("Radarr", s.radarr_url, s.radarr_key),
+        ArrClient("Sonarr", s.sonarr_url, s.sonarr_key),
+        QbitClient(s.qbit_url, s.qbit_user, s.qbit_pass, s.qbit_api_key),
+        discovery.Tmdb(s.tmdb_key),
+    )
+
+
+radarr, sonarr, qbit, tmdb = make_clients(settings)
+mdblist = ext_ratings.MdbList(settings.mdblist_key)
+
+
+def make_tvh(s) -> tvh_mod.Tvheadend:
+    return tvh_mod.Tvheadend(s.tvh_url, s.tvh_user, s.tvh_pass, s.tvh_profile, fallback=s.tvh_fallback)
+
+
+tvh = make_tvh(settings)
+
+
+def make_music(s) -> music_mod.Subsonic:
+    return music_mod.Subsonic(s.music_url, s.music_user, s.music_pass)
+
+
+music = make_music(settings)
+
+
+def make_music_requests(s) -> mreq.AurralRequests:
+    """Music requests go to aurral (enabled when its API key is set)."""
+    return mreq.AurralRequests(s.music_url, s.music_api_key)
+
+
+music_req = make_music_requests(settings)
+
+
+def rebuild_clients() -> None:
+    """Called after the setup page saves new settings: no restart needed."""
+    global radarr, sonarr, qbit, tmdb, mdblist, tvh, music, music_req
+    radarr, sonarr, qbit, tmdb = make_clients(settings)
+    mdblist = ext_ratings.MdbList(settings.mdblist_key)
+    tvh = make_tvh(settings)
+    music = make_music(settings)
+    music_req = make_music_requests(settings)
+    libs.clear_cache()
+    _home_cache.clear()
+
+# (kind, id) -> monotonic time an automatic search was started
+_searching: dict[tuple[str, int], float] = {}
+SEARCH_GRACE = 120.0
+
+
+# --------------------------------------------------------------------------- auth / errors
+
+def _users_file() -> str:
+    return _os_path.join(_os_path.dirname(cfg.CONFIG_FILE) or ".", "users.json")
+
+
+users_store = users_mod.Users(_users_file())
+
+
+def require_key(request: Request) -> None:
+    """The owner uses the bridge key (or nothing, when no key is set). Invited users use their own key
+    (Users & invites add-on); request.state.user is then that user, else None (= the owner)."""
+    request.state.user = None
+    given = request.headers.get("x-api-key") or request.query_params.get("api_key") or ""
+    if settings.api_key and hmac.compare_digest(given, settings.api_key):
+        return
+    if given and users_store.enabled:
+        u = users_store.by_key(given)
+        if u is not None:
+            request.state.user = u
+            users_store.touch(u, request.headers.get("user-agent", ""))
+            return
+    if not settings.api_key:
+        return
+    raise HTTPException(401, "Invalid or missing API key (or this invite was revoked or has expired)")
+
+
+def _user(request: Request) -> dict | None:
+    return getattr(request.state, "user", None)
+
+
+def require_owner(request: Request) -> None:
+    require_key(request)
+    if _user(request) is not None:
+        raise HTTPException(403, "Only the owner of this Streaminc can do that")
+    if _profile(request).get("kids"):
+        raise HTTPException(403, "Not from a Kids profile")
+
+
+def require_request(request: Request) -> None:
+    require_key(request)
+    u = _user(request)
+    if u is not None and not u.get("canRequest"):
+        raise HTTPException(403, f"{u.get('name') or 'This account'} can watch but not download or request. Ask the owner.")
+    if _profile(request).get("kids"):
+        raise HTTPException(403, "Kids profiles can watch but not download or request.")
+
+
+def require_live(request: Request) -> None:
+    require_key(request)
+    u = _user(request)
+    if u is not None and not u.get("liveTv"):
+        raise HTTPException(403, "Live TV isn't on for this account")
+
+
+def require_music(request: Request) -> None:
+    require_key(request)
+    u = _user(request)
+    if u is not None and not u.get("music"):
+        raise HTTPException(403, "Music isn't on for this account")
+
+
+def _is_kids(request: Request) -> bool:
+    """A Kids account (invite) or a Kids profile: family titles and the kids libraries only."""
+    u = _user(request)
+    return (u is not None and u.get("kind") == "kids") or bool(_profile(request).get("kids"))
+
+
+def _profiles_store() -> profiles_mod.Profiles:
+    return profiles_mod.Profiles(_os_path.join(_os_path.dirname(cfg.CONFIG_FILE) or ".", "profiles"))
+
+
+def _account_id(request: Request) -> str:
+    u = _user(request)
+    return u["id"] if u else "owner"
+
+
+def _profile(request: Request) -> dict:
+    """The profile the app is using (header X-Streaminc-Profile); the main one when none / unknown."""
+    cached = getattr(request.state, "profile", None)
+    if cached is None:
+        cached = _profiles_store().get(_account_id(request), request.headers.get("x-streaminc-profile"))
+        request.state.profile = cached
+    return cached
+
+
+def _kids_only(data):
+    """For Kids accounts: keep only family titles (animation, family, kids genres or a kids rating) in any card list."""
+    if isinstance(data, list):
+        if data and all(isinstance(x, dict) and x.get("type") in ("movie", "series") for x in data):
+            return [x for x in data if libs.looks_like_kids(x)]
+        return [_kids_only(x) for x in data]
+    if isinstance(data, dict):
+        return {k: _kids_only(v) for k, v in data.items()}
+    return data
+
+
+@app.exception_handler(ArrError)
+@app.exception_handler(QbitError)
+async def _upstream_error(_: Request, exc: Exception):
+    return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+
+auth = [Depends(require_key)]
+owner = [Depends(require_owner)]
+can_request = [Depends(require_request)]
+live_ok = [Depends(require_live)]
+music_ok = [Depends(require_music)]
+
+
+# --------------------------------------------------------------------------- shaping
+
+def movie_card(m: dict) -> dict:
+    return {
+        "type": "movie",
+        "id": m.get("tmdbId"),
+        "tmdbId": m.get("tmdbId"),
+        "title": m.get("title"),
+        "year": m.get("year"),
+        "overview": m.get("overview") or "",
+        "poster": pick_image(m.get("images"), "poster"),
+        "fanart": pick_image(m.get("images"), "fanart"),
+        "runtime": m.get("runtime"),
+        "genres": m.get("genres") or [],
+        "rating": _rating(m),
+        "inLibrary": bool(m.get("id")),
+        "hasFile": bool(m.get("hasFile")),
+        "arrId": m.get("id"),
+    }
+
+
+def series_card(s: dict) -> dict:
+    stats = s.get("statistics") or {}
+    return {
+        "type": "series",
+        "id": s.get("tvdbId"),
+        "tvdbId": s.get("tvdbId"),
+        "tmdbId": s.get("tmdbId"),
+        "title": s.get("title"),
+        "year": s.get("year"),
+        "overview": s.get("overview") or "",
+        "poster": pick_image(s.get("images"), "poster"),
+        "fanart": pick_image(s.get("images"), "fanart"),
+        "runtime": s.get("runtime"),
+        "genres": s.get("genres") or [],
+        "rating": _rating(s),
+        "inLibrary": bool(s.get("id")),
+        "hasFile": (stats.get("episodeFileCount") or 0) > 0,
+        "arrId": s.get("id"),
+    }
+
+
+def _rating(item: dict) -> float | None:
+    r = item.get("ratings") or {}
+    for key in ("imdb", "tmdb"):
+        v = (r.get(key) or {}).get("value")
+        if v:
+            return round(float(v), 1)
+    v = r.get("value")
+    return round(float(v), 1) if v else None
+
+
+def release_row(r: dict) -> dict:
+    q = ((r.get("quality") or {}).get("quality") or {}).get("name")
+    return {
+        "guid": r.get("guid"),
+        "indexerId": r.get("indexerId"),
+        "indexer": r.get("indexer"),
+        "title": r.get("title"),
+        "size": r.get("size") or 0,
+        "seeders": r.get("seeders"),
+        "leechers": r.get("leechers"),
+        "quality": q,
+        "protocol": r.get("protocol"),
+        "ageHours": round(r.get("ageHours") or 0, 1),
+        "languages": [lang.get("name") for lang in (r.get("languages") or []) if lang],
+        "approved": bool(r.get("approved")),
+        "rejections": r.get("rejections") or [],
+        "customFormatScore": r.get("customFormatScore"),
+        **audio.describe({"title": r.get("title"), "languages": [lang.get("name") for lang in (r.get("languages") or []) if lang]}),
+    }
+
+
+def sort_releases(rows: list[dict]) -> list[dict]:
+    # Your preferred audio language first (e.g. Russian dub), then approved (matches your quality profile), then
+    # torrents with the most seeders: those start streaming fastest.
+    pref = settings.audio_language
+    for r in rows:
+        r["preferredAudio"] = audio.matches(r, pref)
+    return sorted(
+        rows,
+        key=lambda r: (
+            not r["preferredAudio"],
+            not r["approved"],
+            r["protocol"] != "torrent",
+            -(r["seeders"] or 0),
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- health
+
+@app.get("/api/health", dependencies=auth)
+async def health(request: Request):
+    async def check(coro):
+        try:
+            v = await coro
+            return {"ok": True, "version": v.get("version") if isinstance(v, dict) else v}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    r, s, q = await asyncio.gather(
+        check(radarr.system_status()), check(sonarr.system_status()), check(qbit.version())
+    )
+    return {"radarr": r, "sonarr": s, "qbittorrent": q, "tmdb": bool(settings.tmdb_key), "bridge": VERSION,
+            "introDetection": await asyncio.to_thread(_detect_on),
+            # Optional add-ons: each is off until set up on the setup page; the TV only shows what's on.
+            "features": _profile_features(request), "user": _whoami(_user(request)), "profile": _profile(request),
+            "secure": {"port": TLS_PORT, "running": bool(_gate and _gate.running), **_remote_info()}}
+
+
+def _features(u: dict | None) -> dict:
+    """Optional add-ons that are on, for this account (invited users get what their invite allows)."""
+    f = {"liveTv": tvh.enabled, "music": music.enabled, "musicRequests": music_req.enabled, "requests": True,
+         "audioLanguage": settings.audio_language}
+    if u is not None:
+        f["liveTv"] = f["liveTv"] and bool(u.get("liveTv"))
+        f["music"] = f["music"] and bool(u.get("music"))
+        f["requests"] = bool(u.get("canRequest"))
+        f["musicRequests"] = f["musicRequests"] and f["music"] and f["requests"]
+    return f
+
+
+def _whoami(u: dict | None) -> dict:
+    if u is None:
+        return {"owner": True, "name": "", "kind": "standard", "canRequest": True}
+    return {"owner": False, "name": u.get("name") or "", "kind": u.get("kind") or "standard",
+            "canRequest": bool(u.get("canRequest")), "expires": u.get("expires")}
+
+
+# --------------------------------------------------------------------------- browse
+
+_imports_cache: dict = {"at": 0.0, "data": {}}
+
+
+def _ts(iso: str | None) -> int:
+    from datetime import datetime
+    try:
+        return int(datetime.fromisoformat((iso or "").replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return 0
+
+
+async def _recent_imports() -> dict[int, dict]:
+    """seriesId -> {"at": newest episode import (unix s), "seasons": {season numbers imported in the last 14 days}}.
+    One Sonarr history call, cached 5 minutes; {} if Sonarr is slow or doesn't answer."""
+    if time.time() - _imports_cache["at"] < 300:
+        return _imports_cache["data"]
+    out: dict[int, dict] = {}
+    try:
+        hist = await asyncio.wait_for(sonarr.get("/history", page=1, pageSize=500, sortKey="date",
+                                                 sortDirection="descending", includeEpisode="true"), timeout=6)
+        recent = time.time() - 14 * 86400
+        for r in (hist or {}).get("records", []):
+            if r.get("eventType") not in ("downloadFolderImported", 3) or r.get("seriesId") is None:
+                continue
+            at = _ts(r.get("date"))
+            rec = out.setdefault(r["seriesId"], {"at": 0, "seasons": set()})
+            rec["at"] = max(rec["at"], at)
+            season = (r.get("episode") or {}).get("seasonNumber")
+            if at >= recent and season:
+                rec["seasons"].add(season)
+    except Exception:  # noqa: BLE001 - the library must load anyway
+        return _imports_cache["data"]
+    _imports_cache.update(at=time.time(), data=out)
+    return out
+
+
+def _new_badge(series: dict, imp: dict | None) -> str | None:
+    """'New · Season 3' when an existing series got episodes in the last 14 days."""
+    if not imp or not imp["seasons"]:
+        return None
+    added = _ts(series.get("added"))
+    if added and imp["at"] - added < 2 * 86400:  # the whole series is new, not a new season
+        return None
+    seasons = sorted(imp["seasons"])
+    return "New · Season " + ", ".join(map(str, seasons)) if len(seasons) <= 2 else "New episodes"
+
+
+@app.get("/api/library", dependencies=auth)
+async def library(request: Request):
+    imports = await _recent_imports() if sonarr.enabled else {}
+
+    async def load(client: ArrClient, path: str, card):
+        if not client.enabled:
+            return [], []
+        data, roots = await asyncio.gather(client.get(path), libs.roots(client))
+        data.sort(key=lambda m: m.get("added") or "", reverse=True)
+        labels = {r["path"]: r["label"] for r in roots}
+        out = []
+        for x in data:
+            c = card(x)
+            root = libs.item_root(x, roots)
+            c["rootFolder"] = root
+            c["library"] = labels.get(root)
+            # When it last got something new: a movie's file, or a series' newest imported episode.
+            if c["type"] == "movie":
+                c["addedAt"] = _ts((x.get("movieFile") or {}).get("dateAdded")) or _ts(x.get("added"))
+            else:
+                imp = imports.get(x.get("id"))
+                c["addedAt"] = max(imp["at"] if imp else 0, _ts(x.get("added")))
+                c["badge"] = _new_badge(x, imp)
+            out.append(c)
+        return out, libs.public(roots)
+
+    (m, mroots), (s, sroots) = await asyncio.gather(
+        load(radarr, "/movie", movie_card), load(sonarr, "/series", series_card)
+    )
+    if _is_kids(request):  # Kids accounts: only the kids libraries
+        m = [x for x in m if x.get("rootFolder") and libs.is_kids_folder(x["rootFolder"])]
+        s = [x for x in s if x.get("rootFolder") and libs.is_kids_folder(x["rootFolder"])]
+        mroots = [r for r in mroots if r.get("kids")]
+        sroots = [r for r in sroots if r.get("kids")]
+    return {"movies": m, "series": s, "movieRoots": mroots, "seriesRoots": sroots}
+
+
+@app.get("/api/search", dependencies=auth)
+async def search(q: str, request: Request):
+    q = q.strip()
+    if not q:
+        return {"movies": [], "series": [], "people": []}
+
+    async def movies():
+        if not radarr.enabled:
+            return []
+        return [movie_card(m) for m in (await radarr.get("/movie/lookup", term=q))[:40] if m.get("tmdbId")]
+
+    async def series():
+        if not sonarr.enabled:
+            return []
+        return [series_card(s) for s in (await sonarr.get("/series/lookup", term=q))[:40] if s.get("tvdbId")]
+
+    async def people():
+        return await tmeta.search_people(tmdb, q) if tmdb.enabled else []
+
+    m, s, p = await asyncio.gather(movies(), series(), people(), return_exceptions=True)
+    out = {
+        "movies": [] if isinstance(m, Exception) else m,
+        "series": [] if isinstance(s, Exception) else s,
+        "people": [] if isinstance(p, Exception) else p,
+    }
+    return _kids_only(out) if _is_kids(request) else out
+
+
+_home_cache: dict[str, tuple[float, dict]] = {}
+
+
+@app.get("/api/discover", dependencies=auth)
+async def discover(request: Request, refresh: bool = False):
+    data = await _discover(refresh)
+    if not _is_kids(request):
+        return data
+    kids = _kids_only(data)  # Kids accounts: family titles only, empty rows dropped
+    kids["rows"] = [r for r in kids.get("rows", []) if r.get("items")]
+    return kids
+
+
+async def _discover(refresh: bool = False):
+    """Netflix-style home: hero banners + rows that rotate daily (TMDB + Radarr recommendations)."""
+    hit = _home_cache.get("home")
+    if hit and not refresh and hit[0] > time.time() and hit[1].get("date") == discovery._today():
+        return hit[1]
+    data = await discovery.build_home(tmdb, radarr, sonarr)
+    _home_cache["home"] = (time.time() + 20 * 60, data)
+    return data
+
+
+@app.get("/api/explore/options", dependencies=auth)
+async def explore_options():
+    return discovery.explore_options()
+
+
+@app.get("/api/explore", dependencies=auth)
+async def explore(request: Request, kind: str = "movie", sort: str = "popular", genre: int | None = None,
+                  decade: int | None = None, rating: float | None = None, service: int | None = None, page: int = 1):
+    """What to watch: everything on TMDB with JustWatch-style filters (genre, decade, rating, popular on a service)."""
+    if not tmdb.enabled:
+        raise HTTPException(404, "Add a free TMDB key on the bridge setup page to explore")
+    out = await discovery.explore(tmdb, radarr, sonarr, kind, sort, genre, decade, rating, service, page)
+    return _kids_only(out) if _is_kids(request) else out
+
+
+@app.get("/api/meta/{kind}/{tmdb_id}", dependencies=auth)
+async def meta(kind: str, tmdb_id: int):
+    """Cast, crew, trailers, tagline, IMDb id… for a detail page (kind: movie | tv)."""
+    if kind not in ("movie", "tv"):
+        raise HTTPException(404, "kind must be movie or tv")
+
+    async def more_ratings():
+        # Rotten Tomatoes, Metacritic, Letterboxd… (MDBList key on the setup page). Never holds up the page.
+        try:
+            return await asyncio.wait_for(mdblist.fetch(kind, tmdb_id), timeout=6)
+        except Exception:  # noqa: BLE001
+            return []
+    if not tmdb.enabled:
+        return {"tmdbId": tmdb_id, "cast": [], "crew": [], "trailers": [], "available": False,
+                "ratings": await more_ratings()}
+    base, extra = await asyncio.gather(
+        tmeta.movie_meta(tmdb, tmdb_id) if kind == "movie" else tmeta.tv_meta(tmdb, tmdb_id), more_ratings())
+    return {**base, "available": True, "ratings": extra}
+
+
+@app.post("/api/movie/{tmdb_id}/refresh", dependencies=auth)
+async def movie_refresh(tmdb_id: int):
+    """Refresh metadata: Radarr re-reads TMDB (title, images, file info) and cached TMDB data is dropped."""
+    tmdb.forget(f"/movie/{tmdb_id}")
+    _home_cache.clear()
+    m = await _movie_in_library(tmdb_id)
+    if m:
+        await radarr.command("RefreshMovie", movieIds=[m["id"]])
+    return {"ok": True, "inLibrary": bool(m)}
+
+
+@app.post("/api/series/{tvdb_id}/refresh", dependencies=auth)
+async def series_refresh(tvdb_id: int, tmdb_id: int | None = None):
+    if tmdb_id:
+        tmdb.forget(f"/tv/{tmdb_id}")
+    _home_cache.clear()
+    s = await _series_in_library(tvdb_id)
+    if s:
+        await sonarr.command("RefreshSeries", seriesId=s["id"])
+    return {"ok": True, "inLibrary": bool(s)}
+
+
+@app.get("/api/more/company/{kind}/{company_id}", dependencies=auth)
+async def more_company(kind: str, company_id: int, request: Request, network: bool = False):
+    if not tmdb.enabled or kind not in ("movie", "tv"):
+        return {"items": []}
+    library = await discovery.library_index(radarr, sonarr)
+    out = {"items": await tmeta.more_from_company(tmdb, kind, company_id, library, network)}
+    return _kids_only(out) if _is_kids(request) else out
+
+
+@app.get("/api/reviews/{kind}/{tmdb_id}", dependencies=auth)
+async def get_reviews(kind: str, tmdb_id: int):
+    if not tmdb.enabled or kind not in ("movie", "tv"):
+        return {"reviews": []}
+    try:
+        return {"reviews": await tmeta.reviews(tmdb, kind, tmdb_id)}
+    except Exception:  # noqa: BLE001 - optional section
+        return {"reviews": []}
+
+
+@app.get("/api/person/{person_id}", dependencies=auth)
+async def person(person_id: int, request: Request):
+    """Actor / director page: photo, biography and filmography."""
+    if not tmdb.enabled:
+        raise HTTPException(404, "Add a TMDB key on the bridge setup page to see cast details")
+    library = await discovery.library_index(radarr, sonarr)
+    out = await tmeta.person(tmdb, person_id, library)
+    return _kids_only(out) if _is_kids(request) else out
+
+
+@app.get("/api/similar/{kind}/{tmdb_id}", dependencies=auth)
+async def similar(kind: str, tmdb_id: int, request: Request):
+    if kind not in ("movie", "tv"):
+        raise HTTPException(404, "kind must be movie or tv")
+    try:
+        out = {"items": await discovery.similar(tmdb, radarr, sonarr, kind, tmdb_id)}
+        return _kids_only(out) if _is_kids(request) else out
+    except Exception:  # noqa: BLE001 - optional row, never break the detail page
+        return {"items": []}
+
+
+@app.get("/api/series/tmdb/{tmdb_id}", dependencies=auth)
+async def series_by_tmdb(tmdb_id: int):
+    """Series cards from TMDB rows only know the TMDB id; Sonarr needs the TVDB id."""
+    tvdb = await tmdb.tvdb_id(tmdb_id) if tmdb.enabled else None
+    if not tvdb:
+        raise HTTPException(404, "This series has no TVDB id, so Sonarr can't manage it")
+    return await series_detail(tvdb)
+
+
+# --------------------------------------------------------------------------- movies
+
+async def _movie_in_library(tmdb_id: int) -> dict | None:
+    data = await radarr.get("/movie", tmdbId=tmdb_id)
+    return data[0] if data else None
+
+
+async def _movie_lookup(tmdb_id: int) -> dict:
+    m = await _movie_in_library(tmdb_id)
+    if m:
+        return m
+    m = await radarr.get("/movie/lookup/tmdb", tmdbId=tmdb_id)
+    if not m:
+        raise HTTPException(404, "Movie not found")
+    return m
+
+
+async def _ensure_movie(tmdb_id: int, root: str | None = None) -> dict:
+    """Add the movie to Radarr (monitored, no automatic search) if it is not there yet.
+
+    root: library folder chosen in the app; default = kids folder for family titles, else the default."""
+    m = await _movie_lookup(tmdb_id)
+    if m.get("id"):
+        return m
+    default_root, profile = await radarr.default_root_and_profile(settings.radarr_root, settings.radarr_profile)
+    roots = await libs.roots(radarr)
+    if root and not any(r["path"] == root.rstrip("/") for r in roots):
+        raise HTTPException(400, f"{root} is not a Radarr root folder")
+    root = root or libs.suggest(m, roots, settings.radarr_root) or default_root
+    body = {
+        **m,
+        "qualityProfileId": profile,
+        "rootFolderPath": root,
+        "monitored": True,
+        "minimumAvailability": "released",
+        "addOptions": {"searchForMovie": False},
+    }
+    body.pop("id", None)
+    return await radarr.post("/movie", body)
+
+
+def _file_info(f: dict | None) -> dict | None:
+    """'2160p · HEVC · HDR10 · EAC3 Atmos 5.1 · 18.2 GB' style info for the detail page."""
+    if not f:
+        return None
+    mi = f.get("mediaInfo") or {}
+    q = ((f.get("quality") or {}).get("quality") or {}).get("name")
+    ch = mi.get("audioChannels")
+    return {
+        "quality": q,
+        "resolution": mi.get("resolution"),
+        "videoCodec": mi.get("videoCodec"),
+        "hdr": mi.get("videoDynamicRangeType") or mi.get("videoDynamicRange") or None,
+        "audio": " ".join(x for x in (mi.get("audioCodec"), f"{ch:g}" if isinstance(ch, (int, float)) else None) if x),
+        "audioLanguages": mi.get("audioLanguages"),
+        "subtitles": mi.get("subtitles"),
+        "size": f.get("size"),
+        "releaseGroup": f.get("releaseGroup"),
+    }
+
+
+@app.get("/api/movie/{tmdb_id}", dependencies=auth)
+async def movie_detail(tmdb_id: int):
+    m = await _movie_lookup(tmdb_id)
+    card = movie_card(m)
+    roots = await libs.roots(radarr)
+    card["roots"] = libs.public(roots)
+    card["rootFolder"] = libs.item_root(m, roots) if m.get("id") else libs.suggest(m, roots, settings.radarr_root)
+    card["certification"] = m.get("certification")
+    card["studio"] = m.get("studio")
+    card["imdbId"] = m.get("imdbId")
+    card["imdbRating"] = ((m.get("ratings") or {}).get("imdb") or {}).get("value")
+    card["file"] = _file_info(m.get("movieFile"))
+    card["status"] = await movie_status(tmdb_id) if m.get("id") else _none_status()
+    return card
+
+
+@app.get("/api/movie/{tmdb_id}/releases", dependencies=auth)
+async def movie_releases(tmdb_id: int, root: str | None = None):
+    if existing := await _existing_movie(tmdb_id):
+        raise _duplicate(existing)   # on the server / downloading: nothing to choose
+    m = await _ensure_movie(tmdb_id, root)
+    rows = [release_row(r) for r in await radarr.releases(movieId=m["id"])]
+    return _limited_list(sort_releases(rows))
+
+
+def _bridge_picks() -> bool:
+    """The bridge searches and chooses the release itself (instead of Radarr/Sonarr's own pick) when there is a
+    quality limit or a preferred audio language."""
+    return quality.limited(settings.quality_range) or bool(settings.audio_language)
+
+
+def _limited_list(rows: list[dict]) -> dict:
+    """Only releases within the download quality limit (setup page); says how many were left out."""
+    keep, hidden = quality.filter_rows(rows, settings.quality_range)
+    return {"releases": keep, "hidden": hidden, "limit": quality.label(settings.quality_range)
+            if quality.limited(settings.quality_range) else ""}
+
+
+# Automatic downloads within the quality limit: the bridge searches, keeps 720p–1080p (or the chosen limit)
+# and grabs the best one itself, instead of letting Radarr/Sonarr pick with their own profile (which may be 4K).
+_auto_running: set[tuple[str, int]] = set()
+_auto_failed: dict[tuple[str, int], str] = {}
+
+
+async def _auto_pick(key: tuple[str, int], search, grab, season_pack: bool = False) -> None:
+    _auto_running.add(key)
+    _auto_failed.pop(key, None)
+    try:
+        found = await search()
+        rows = [release_row(r) for r in found]
+        for row, raw in zip(rows, found):
+            row["fullSeason"] = bool(raw.get("fullSeason"))
+        pref = settings.audio_language
+        best = quality.pick(rows, settings.quality_range, season_pack, prefer=(lambda r: audio.matches(r, pref)) if pref else None)
+        if best is None:
+            _auto_failed[key] = (f"No {quality.label(settings.quality_range)} release found"
+                                 f" ({len(rows)} other{'s' if len(rows) != 1 else ''}). Try Choose stream later.")
+            _searching.pop(key, None)
+            return
+        await grab(best)
+        _searching[key] = time.monotonic()   # the download shows up in the queue in a moment
+    except Exception as e:  # noqa: BLE001 - reported on the status line
+        _auto_failed[key] = f"Automatic search failed: {e}"
+        _searching.pop(key, None)
+    finally:
+        _auto_running.discard(key)
+
+
+def _start_auto(key: tuple[str, int], search, grab, season_pack: bool = False) -> None:
+    if key in _auto_running:
+        return
+    _searching[key] = time.monotonic()
+    asyncio.get_running_loop().create_task(_auto_pick(key, search, grab, season_pack))
+
+
+class Grab(BaseModel):
+    guid: str
+    indexerId: int
+
+
+# --------------------------------------------------------------------------- no duplicate downloads
+
+def _queue_info(q: dict | None) -> dict | None:
+    if not q:
+        return None
+    size = q.get("size") or 0
+    done = 1 - (q.get("sizeleft") or 0) / size if size else 0.0
+    return {"state": "downloading", "release": q.get("title"), "progress": round(done, 3)}
+
+
+async def _existing_movie(tmdb_id: int) -> dict | None:
+    """What is already there for this movie: on disk, or downloading. None = nothing yet."""
+    m = await _movie_in_library(tmdb_id)
+    if not m:
+        return None
+    if m.get("hasFile"):
+        return {"state": "ready", "release": (m.get("movieFile") or {}).get("relativePath"), "progress": 1.0}
+    return _queue_info(_best_queue_item(await radarr.queue_details(movieId=m["id"])))
+
+
+async def _existing_episode(episode_id: int) -> dict | None:
+    e = await _episode(episode_id)
+    if e.get("hasFile"):
+        return {"state": "ready", "release": None, "progress": 1.0}
+    queue = [q for q in await sonarr.queue_details(episodeIds=episode_id) if q.get("episodeId") in (None, episode_id)]
+    return _queue_info(_best_queue_item(queue))
+
+
+async def _existing_season(e: dict) -> dict | None:
+    """A whole-season pack would download again the episodes of this season that are already there."""
+    eps = await sonarr.get("/episode", seriesId=e["seriesId"], seasonNumber=e["seasonNumber"]) or []
+    have = sum(1 for x in eps if x.get("hasFile"))
+    queued = await sonarr.queue_details(seriesId=e["seriesId"])
+    busy = sum(1 for q in queued if (q.get("seasonNumber") == e["seasonNumber"]
+                                     or (q.get("episode") or {}).get("seasonNumber") == e["seasonNumber"]))
+    if have or busy:
+        return {"state": "season", "have": have, "busy": busy}
+    return None
+
+
+def _duplicate(existing: dict) -> HTTPException:
+    """Never a second copy: a title on the server or downloading can't be downloaded again from the apps
+    (that filled the disk with 2, 3… versions). To replace a file, delete it in Radarr/Sonarr first."""
+    if existing["state"] == "ready":
+        msg = "Already on your server."
+    elif existing["state"] == "season":
+        parts = [f"{existing['have']} on the server"] if existing["have"] else []
+        parts += [f"{existing['busy']} downloading"] if existing["busy"] else []
+        msg = f"Some episodes of this season are already there ({', '.join(parts)}): choose single episodes instead."
+    else:
+        msg = f"Already downloading ({existing['progress']:.0%}): {existing.get('release') or 'a release'}."
+    return HTTPException(409, msg)
+
+
+@app.get("/api/{kind}/{item_id:int}/existing", dependencies=auth)
+async def existing_download(kind: str, item_id: int):
+    if kind not in ("movie", "episode"):
+        raise HTTPException(400, "kind must be movie or episode")
+    return {"existing": await (_existing_movie(item_id) if kind == "movie" else _existing_episode(item_id))}
+
+
+@app.post("/api/movie/{tmdb_id}/grab", dependencies=can_request)
+async def movie_grab(tmdb_id: int, body: Grab, root: str | None = None, force: bool = False):
+    """Download the release you picked. Refuses (409) when the movie is already downloading or on disk (always:
+    `force` from older apps is ignored), so there is never a second copy."""
+    if existing := await _existing_movie(tmdb_id):
+        raise _duplicate(existing)
+    m = await _ensure_movie(tmdb_id, root)
+    await radarr.grab(body.guid, body.indexerId)
+    _searching[("movie", m["id"])] = time.monotonic()
+    return {"ok": True}
+
+
+@app.post("/api/movie/{tmdb_id}/auto", dependencies=can_request)
+async def movie_auto(tmdb_id: int, root: str | None = None):
+    """Let Radarr pick the best release using your quality profile. Does nothing if it is already downloading
+    or on disk (Play simply waits for / plays that one)."""
+    if existing := await _existing_movie(tmdb_id):
+        return {"ok": True, "already": existing}
+    m = await _ensure_movie(tmdb_id, root)
+    if _bridge_picks():
+        _start_auto(("movie", m["id"]), lambda: radarr.releases(movieId=m["id"]),
+                    lambda r: radarr.grab(r["guid"], r["indexerId"]))
+        return {"ok": True, "limit": quality.label(settings.quality_range)}
+    await radarr.command("MoviesSearch", movieIds=[m["id"]])
+    _searching[("movie", m["id"])] = time.monotonic()
+    return {"ok": True}
+
+
+async def _movie_source(tmdb_id: int) -> tuple[streaming.Source | None, dict | None, dict | None]:
+    m = await _movie_in_library(tmdb_id)
+    if not m:
+        return None, None, None
+    if m.get("hasFile") and m.get("movieFile"):
+        f = m["movieFile"]
+        return streaming.library_source(f["path"], f.get("size") or 0), None, m
+    queue = await radarr.queue_details(movieId=m["id"])
+    item = _best_queue_item(queue)
+    if item and item.get("protocol") == "torrent" and item.get("downloadId") and qbit.enabled:
+        src = await streaming.torrent_source(qbit, item["downloadId"])
+        return src, item, m
+    return None, item, m
+
+
+@app.get("/api/movie/{tmdb_id}/status", dependencies=auth)
+async def movie_status(tmdb_id: int):
+    src, item, m = await _movie_source(tmdb_id)
+    if not m:
+        return _none_status()
+    return await _status("movie", m["id"], src, item, f"/stream/movie/{tmdb_id}")
+
+
+@app.api_route("/stream/movie/{tmdb_id}", methods=["GET", "HEAD"], dependencies=auth)
+async def stream_movie(tmdb_id: int, request: Request):
+    src, _, _ = await _movie_source(tmdb_id)
+    if not src:
+        raise HTTPException(404, "Nothing playable yet for this movie")
+    if src.torrent:
+        await qbit.ensure_streaming_mode(src.torrent.hash, src.torrent.file_index)
+    return await streaming.serve(src, request, qbit)
+
+
+# --------------------------------------------------------------------------- series
+
+async def _series_in_library(tvdb_id: int) -> dict | None:
+    data = await sonarr.get("/series", tvdbId=tvdb_id)
+    # Older Sonarr ignores the filter, so filter here too.
+    data = [s for s in (data or []) if s.get("tvdbId") == tvdb_id]
+    return data[0] if data else None
+
+
+async def _series_lookup(tvdb_id: int) -> dict:
+    s = await _series_in_library(tvdb_id)
+    if s:
+        return s
+    found = await sonarr.get("/series/lookup", term=f"tvdb:{tvdb_id}")
+    if not found:
+        raise HTTPException(404, "Series not found")
+    return found[0]
+
+
+@app.post("/api/series/{tvdb_id}/add", dependencies=can_request)
+async def series_add(tvdb_id: int, root: str | None = None):
+    """Add the series to Sonarr *without* monitoring or downloading anything,
+    so its episode list is available. Nothing is downloaded until you pick an episode."""
+    s = await _series_lookup(tvdb_id)
+    if s.get("id"):
+        return series_card(s)
+    default_root, profile = await sonarr.default_root_and_profile(settings.sonarr_root, settings.sonarr_profile)
+    roots = await libs.roots(sonarr)
+    if root and not any(r["path"] == root.rstrip("/") for r in roots):
+        raise HTTPException(400, f"{root} is not a Sonarr root folder")
+    root = root or libs.suggest(s, roots, settings.sonarr_root) or default_root
+    body = {
+        **s,
+        "qualityProfileId": profile,
+        "rootFolderPath": root,
+        "monitored": True,
+        "seasonFolder": True,
+        "addOptions": {
+            "monitor": "none",
+            "searchForMissingEpisodes": False,
+            "searchForCutoffUnmetEpisodes": False,
+        },
+    }
+    body.pop("id", None)
+    try:  # Sonarr v3 still needs a language profile
+        langs = await sonarr.get("/languageprofile")
+        if langs:
+            body["languageProfileId"] = langs[0]["id"]
+    except ArrError:
+        pass
+    return series_card(await sonarr.post("/series", body))
+
+
+@app.get("/api/series/{tvdb_id}", dependencies=auth)
+async def series_detail(tvdb_id: int):
+    s = await _series_lookup(tvdb_id)
+    card = series_card(s)
+    card["network"] = s.get("network")
+    roots = await libs.roots(sonarr)
+    card["roots"] = libs.public(roots)
+    card["rootFolder"] = libs.item_root(s, roots) if s.get("id") else libs.suggest(s, roots, settings.sonarr_root)
+    card["imdbId"] = s.get("imdbId")
+    if not card.get("tmdbId") and tmdb.enabled:
+        try:
+            card["tmdbId"] = await tmeta.tv_tmdb_id(tmdb, tvdb_id)
+        except Exception:  # noqa: BLE001
+            pass
+    card["seasons"] = []
+    if not s.get("id"):
+        card["seasons"] = [
+            {"seasonNumber": x["seasonNumber"], "episodes": []}
+            for x in s.get("seasons") or [] if x["seasonNumber"] > 0
+        ]
+        return card
+    episodes = await sonarr.get("/episode", seriesId=s["id"], includeImages="true")
+    queue = await sonarr.queue_details(seriesId=s["id"])
+    downloading = {q.get("episodeId") for q in queue}
+    seasons: dict[int, list] = {}
+    for e in sorted(episodes, key=lambda e: (e["seasonNumber"], e["episodeNumber"])):
+        seasons.setdefault(e["seasonNumber"], []).append({
+            "id": e["id"],
+            "seasonNumber": e["seasonNumber"],
+            "episodeNumber": e["episodeNumber"],
+            "title": e.get("title") or f"Episode {e['episodeNumber']}",
+            "overview": e.get("overview") or "",
+            "airDate": e.get("airDate"),
+            "hasFile": bool(e.get("hasFile")),
+            "downloading": e["id"] in downloading,
+            "still": pick_image(e.get("images"), "screenshot"),
+        })
+    order = sorted(seasons, key=lambda n: (n == 0, n))  # specials last
+    card["seasons"] = [{"seasonNumber": n, "episodes": seasons[n]} for n in order]
+    return card
+
+
+async def _episode(episode_id: int) -> dict:
+    return await sonarr.get(f"/episode/{episode_id}")
+
+
+@app.get("/api/episode/{episode_id}/releases", dependencies=auth)
+async def episode_releases(episode_id: int, scope: str = "episode"):
+    """scope=episode: releases for this episode. scope=season: whole-season packs (and anything else
+    Sonarr finds for that season) — useful when nobody uploaded the single episode."""
+    if scope == "season":
+        e = await _episode(episode_id)
+        if existing := await _existing_season(e):
+            raise _duplicate(existing)
+        found = await sonarr.releases(seriesId=e["seriesId"], seasonNumber=e["seasonNumber"])
+        rows = [release_row(r) for r in found]
+        for r, raw in zip(rows, found):
+            r["fullSeason"] = bool(raw.get("fullSeason"))
+        rows.sort(key=lambda r: not r.get("fullSeason"))
+        return _limited_list(sort_releases(rows) if not any(r.get("fullSeason") for r in rows)
+                else [r for r in sort_releases(rows) if r.get("fullSeason")] + [r for r in sort_releases(rows) if not r.get("fullSeason")])
+    if existing := await _existing_episode(episode_id):
+        raise _duplicate(existing)
+    rows = [release_row(r) for r in await sonarr.releases(episodeId=episode_id)]
+    return _limited_list(sort_releases(rows))
+
+
+async def _monitor_episode(episode_id: int, whole_season: bool = False) -> None:
+    ids = [episode_id]
+    if whole_season:
+        e = await _episode(episode_id)
+        eps = await sonarr.get("/episode", seriesId=e["seriesId"], seasonNumber=e["seasonNumber"])
+        ids = [x["id"] for x in eps or []] or ids
+    await sonarr.put("/episode/monitor", {"episodeIds": ids, "monitored": True})
+
+
+@app.post("/api/episode/{episode_id}/grab", dependencies=can_request)
+async def episode_grab(episode_id: int, body: Grab, scope: str = "episode", force: bool = False):
+    if existing := await _existing_episode(episode_id):
+        raise _duplicate(existing)
+    if scope == "season" and (existing := await _existing_season(await _episode(episode_id))):
+        raise _duplicate(existing)
+    await _monitor_episode(episode_id, whole_season=scope == "season")
+    await sonarr.grab(body.guid, body.indexerId)
+    _searching[("episode", episode_id)] = time.monotonic()
+    return {"ok": True}
+
+
+@app.post("/api/episode/{episode_id}/auto", dependencies=can_request)
+async def episode_auto(episode_id: int, scope: str = "episode"):
+    if scope != "season" and (existing := await _existing_episode(episode_id)):
+        return {"ok": True, "already": existing}
+    if _bridge_picks():
+        await _monitor_episode(episode_id, whole_season=scope == "season")
+        _start_episode_auto(episode_id, scope == "season", await _episode(episode_id) if scope == "season" else None)
+        return {"ok": True, "limit": quality.label(settings.quality_range)}
+    if scope == "season":
+        e = await _episode(episode_id)
+        await _monitor_episode(episode_id, whole_season=True)
+        await sonarr.command("SeasonSearch", seriesId=e["seriesId"], seasonNumber=e["seasonNumber"])
+    else:
+        await _monitor_episode(episode_id)
+        await sonarr.command("EpisodeSearch", episodeIds=[episode_id])
+    _searching[("episode", episode_id)] = time.monotonic()
+    return {"ok": True}
+
+
+def _start_episode_auto(episode_id: int, season: bool, e: dict | None = None) -> None:
+    if season and e:
+        search = lambda: sonarr.releases(seriesId=e["seriesId"], seasonNumber=e["seasonNumber"])  # noqa: E731
+    else:
+        search = lambda: sonarr.releases(episodeId=episode_id)  # noqa: E731
+    _start_auto(("episode", episode_id), search, lambda r: sonarr.grab(r["guid"], r["indexerId"]), season_pack=season)
+
+
+# --------------------------------------------------------------------------- automatic intro / credits detection
+
+_detect_store: detect.Store | None = None
+_detect_queue: asyncio.Queue | None = None
+_detect_state: dict = {"available": None, "current": None, "done": 0, "queued": []}
+
+
+def _store() -> detect.Store:
+    global _detect_store
+    if _detect_store is None:
+        import os
+        _detect_store = detect.Store(os.path.join(os.path.dirname(cfg.CONFIG_FILE) or ".", "detections.json"))
+    return _detect_store
+
+
+def _detect_on() -> bool:
+    if settings.auto_detect.strip().lower() in ("off", "false", "0", "no"):
+        return False
+    if _detect_state["available"] is None:
+        _detect_state["available"] = detect.available()
+    return bool(_detect_state["available"])
+
+
+async def _season_files(series_id: int, season: int) -> list[str]:
+    eps = await sonarr.get("/episode", seriesId=series_id, seasonNumber=season) or []
+    files = {f["id"]: f for f in await sonarr.get("/episodefile", seriesId=series_id) or []}
+    out = []
+    for e in sorted(eps, key=lambda e: e.get("episodeNumber", 0)):
+        f = files.get(e.get("episodeFileId"))
+        if e.get("hasFile") and f and f.get("path"):
+            local = settings.map_path(f["path"])
+            if local not in out:
+                out.append(local)
+    return out
+
+
+def queue_season(series_id: int, season: int, force: bool = False) -> bool:
+    """Ask the background worker to analyze a season (returns False when detection is off)."""
+    if not _detect_on() or _detect_queue is None or season <= 0:
+        return False
+    key = (series_id, season)
+    if key in _detect_state["queued"] or _detect_state["current"] == key:
+        return True
+    _detect_state["queued"].append(key)
+    _detect_queue.put_nowait((series_id, season, force))
+    return True
+
+
+async def _detect_worker() -> None:
+    import os
+    while True:
+        series_id, season, force = await _detect_queue.get()
+        key = (series_id, season)
+        if key in _detect_state["queued"]:
+            _detect_state["queued"].remove(key)
+        _detect_state["current"] = key
+        try:
+            paths = [p for p in await _season_files(series_id, season) if os.path.isfile(p)]
+            sig = "|".join(f"{p}:{os.path.getsize(p)}" for p in paths)
+            skey = f"{series_id}:{season}"
+            if len(paths) >= 2 and (force or _store().season_signature(skey) != sig):
+                results = await asyncio.to_thread(detect.analyze_season, paths)
+                st = _store()
+                for p, rec in results.items():
+                    st.put(p, rec)
+                st.mark_season(skey, sig)
+                await asyncio.to_thread(st.save)
+                _detect_state["done"] += 1
+        except Exception as e:  # noqa: BLE001 - one bad season must not stop the worker
+            detect.log.warning("detection failed for series %s season %s: %s", series_id, season, e)
+        finally:
+            _detect_state["current"] = None
+
+
+async def _detect_recent_loop() -> None:
+    """Every 3 hours, analyze seasons that got new episodes recently (so intros are known before you watch)."""
+    await asyncio.sleep(60)
+    while True:
+        try:
+            if _detect_on() and sonarr.enabled:
+                hist = await sonarr.get("/history", page=1, pageSize=200, sortKey="date", sortDirection="descending")
+                cutoff = time.time() - 3 * 86400
+                seen = set()
+                for r in (hist or {}).get("records", []):
+                    if r.get("eventType") not in ("downloadFolderImported", 3):
+                        continue
+                    try:
+                        from datetime import datetime
+                        when = datetime.fromisoformat(r["date"].replace("Z", "+00:00")).timestamp()
+                    except (KeyError, ValueError):
+                        continue
+                    if when < cutoff or not r.get("episodeId"):
+                        continue
+                    e = await _episode(r["episodeId"])
+                    k = (e["seriesId"], e["seasonNumber"])
+                    if k not in seen:
+                        seen.add(k)
+                        queue_season(*k)
+        except Exception as e:  # noqa: BLE001
+            detect.log.info("recent-season scan skipped: %s", e)
+        await asyncio.sleep(3 * 3600)
+
+
+async def _start_detection() -> None:
+    global _detect_queue
+    _detect_queue = asyncio.Queue()
+    asyncio.create_task(_detect_worker())
+    asyncio.create_task(_detect_recent_loop())
+
+
+@app.get("/api/detect/status", dependencies=auth)
+async def detect_status():
+    return {"enabled": _detect_on(), "available": _detect_state["available"], "current": _detect_state["current"],
+            "queued": _detect_state["queued"], "seasonsDone": _detect_state["done"]}
+
+
+@app.post("/api/detect/episode/{episode_id}", dependencies=owner)
+async def detect_episode_season(episode_id: int):
+    """Analyze this episode's season again now (e.g. after new episodes arrived)."""
+    e = await _episode(episode_id)
+    if not queue_season(e["seriesId"], e["seasonNumber"], force=True):
+        raise HTTPException(409, "Automatic detection is off or ffmpeg is missing on the bridge")
+    return {"queued": True}
+
+
+# --------------------------------------------------------------------------- music (Subsonic: aurral, Navidrome…)
+
+async def _music_call(make):
+    """make: a function returning the call, so nothing is started when Music isn't set up."""
+    if not music.enabled:
+        raise HTTPException(404, "The Music add-on is not set up")
+    try:
+        return await make()
+    except music_mod.SubsonicError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.get("/api/music/home", dependencies=music_ok)
+async def music_home():
+    """Rows for the Music screen. Each row is optional: one failing (e.g. no play history yet) doesn't hide the rest."""
+    if not music.enabled:
+        return {"enabled": False}
+
+    async def safe(coro, default):
+        try:
+            return await asyncio.wait_for(coro, timeout=15)
+        except Exception:  # noqa: BLE001
+            return default
+    newest, frequent, recent, random_, lists = await asyncio.gather(
+        safe(music.album_list("newest"), []), safe(music.album_list("frequent"), []),
+        safe(music.album_list("recent"), []), safe(music.album_list("random"), []), safe(music.playlists(), []))
+    if not (newest or random_ or lists):
+        try:
+            await music.ping()
+        except music_mod.SubsonicError as e:
+            raise HTTPException(502, str(e))
+    return {"enabled": True, "newest": newest, "frequent": frequent, "recent": recent, "random": random_,
+            "playlists": lists}
+
+
+@app.get("/api/music/artists", dependencies=music_ok)
+async def music_artists():
+    return {"artists": await _music_call(lambda: music.artists())}
+
+
+@app.get("/api/music/artist/{artist_id}", dependencies=music_ok)
+async def music_artist(artist_id: str):
+    return await _music_call(lambda: music.artist(artist_id))
+
+
+@app.get("/api/music/album/{album_id}", dependencies=music_ok)
+async def music_album(album_id: str):
+    return await _music_call(lambda: music.album(album_id))
+
+
+@app.get("/api/music/playlist/{playlist_id}", dependencies=music_ok)
+async def music_playlist(playlist_id: str):
+    return await _music_call(lambda: music.playlist(playlist_id))
+
+
+@app.get("/api/music/search", dependencies=music_ok)
+async def music_search(q: str):
+    return await _music_call(lambda: music.search(q))
+
+
+@app.get("/api/music/random", dependencies=music_ok)
+async def music_random(size: int = 50):
+    return {"songs": await _music_call(lambda: music.random_songs(min(max(size, 1), 200)))}
+
+
+@app.get("/api/music/lyrics/{song_id}", dependencies=music_ok)
+async def music_lyrics(song_id: str):
+    """Lyrics from the music server; if it has none, synced lyrics from LRCLIB (free, public)."""
+    found = await _music_call(lambda: music.lyrics(song_id))
+    if found.get("lines"):
+        return found
+    try:
+        s = await music.song(song_id)
+        return await mreq.lrclib(s.get("artist", ""), s.get("title", ""), s.get("album", ""), s.get("duration"))
+    except music_mod.SubsonicError:
+        return {}
+
+
+@app.get("/api/music/lyrics-for", dependencies=music_ok)
+async def music_lyrics_for(artist: str = "", title: str = "", album: str = "", duration: int | None = None):
+    """Synced lyrics from LRCLIB for a song that isn't in the Subsonic library (aurral Discover playlists)."""
+    if not (artist and title):
+        return {}
+    return await mreq.lrclib(artist, title, album, duration)
+
+
+@app.post("/api/music/played/{song_id}", dependencies=music_ok)
+async def music_played(song_id: str):
+    """Count a play on the music server ("most played", history)."""
+    await _music_call(lambda: music.scrobble(song_id))
+    return {"ok": True}
+
+
+async def _open_plain(url: str, params: dict, headers: dict | None = None) -> httpx.Response:
+    """Streaming GET of an outside link (a Deezer preview clip), without any of our keys."""
+    client = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=8.0), follow_redirects=True, transport=_PLAIN_TRANSPORT)
+    r = await client.send(client.build_request("GET", url, params=params or None, headers=headers or {}), stream=True)
+    r.extensions["streaminc_client"] = client
+    return r
+
+
+_PLAIN_TRANSPORT = None  # tests swap in a fake
+
+
+async def _relay(path: str, params: dict, request: Request | None, default_type: str, cache: str | None = None,
+                 opener=None):
+    from fastapi.responses import StreamingResponse
+    headers = {"Range": request.headers["range"]} if request is not None and "range" in request.headers else {}
+    try:
+        upstream = await (opener or music.open)(path, params, headers)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Music server unreachable: {e}")
+    if upstream.status_code in (301, 302, 303, 307, 308) and opener is not None and opener is not _open_plain:
+        # aurral's song previews point to Deezer: fetched by the bridge with a plain request (no key goes along).
+        location = upstream.headers.get("location", "")
+        await upstream.aclose()
+        await upstream.extensions["streaminc_client"].aclose()
+        if not location.startswith(("http://", "https://")):
+            raise HTTPException(502, "Music server refused")
+        return await _relay(location, {}, request, default_type, cache, opener=_open_plain)
+    if upstream.status_code >= 400:
+        await upstream.aclose()
+        await upstream.extensions["streaminc_client"].aclose()
+        raise HTTPException(upstream.status_code if upstream.status_code in (404, 416) else 502, "Music server refused")
+    out_headers = {k: v for k, v in upstream.headers.items()
+                   if k.lower() in ("content-length", "content-range", "accept-ranges")}
+    if cache:
+        out_headers["Cache-Control"] = cache
+
+    async def body():
+        try:
+            if upstream.is_stream_consumed:  # already read (test transports)
+                yield upstream.content
+            else:
+                async for chunk in upstream.aiter_raw(64 * 1024):
+                    yield chunk
+        finally:
+            await upstream.aclose()
+            await upstream.extensions["streaminc_client"].aclose()
+    return StreamingResponse(body(), status_code=upstream.status_code,
+                             media_type=upstream.headers.get("content-type", default_type), headers=out_headers)
+
+
+@app.get("/music/stream/{song_id}", dependencies=music_ok)
+async def music_stream(song_id: str, request: Request):
+    """The song's audio, relayed with seeking (Range) support."""
+    if not music.enabled:
+        raise HTTPException(404, "The Music add-on is not set up")
+    return await _relay(*music.stream_request(song_id), request, "audio/mpeg")
+
+
+@app.get("/music/cover/{cover_id}", dependencies=music_ok)
+async def music_cover(cover_id: str, size: int = 300):
+    if not music.enabled:
+        raise HTTPException(404, "The Music add-on is not set up")
+    return await _relay(*music.cover_request(cover_id, min(max(size, 32), 1200)), None, "image/jpeg", "max-age=86400")
+
+
+# --------------------------------------------------------------------------- music requests (aurral)
+
+def _mreq_file() -> str:
+    import os
+    return os.path.join(os.path.dirname(cfg.CONFIG_FILE) or ".", "music_requests.json")
+
+
+def _load_mreq() -> list[dict]:
+    import json
+    try:
+        with open(_mreq_file(), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save_mreq(items: list[dict]) -> None:
+    import json
+    import os
+    with open(_mreq_file() + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(items[:200], f, indent=1)
+    os.replace(_mreq_file() + ".tmp", _mreq_file())
+
+
+async def _mreq_call(make):
+    if not music_req.enabled:
+        raise HTTPException(404, "Music requests are not set up (aurral API key on the setup page)")
+    try:
+        return await make()
+    except ArrError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.get("/api/music/catalog", dependencies=music_ok)
+async def music_catalog(q: str):
+    """Find any artist or album (aurral's catalog, MusicBrainz), marked "in library" / "following"."""
+    return await _mreq_call(lambda: music_req.search(q.strip()))
+
+
+@app.get("/api/music/catalog/artist/{foreign_artist_id}", dependencies=music_ok)
+async def music_catalog_artist(foreign_artist_id: str):
+    return await _mreq_call(lambda: music_req.artist_albums(foreign_artist_id))
+
+
+class MusicRequestBody(BaseModel):
+    kind: str                # "album" | "artist"
+    id: str                  # MusicBrainz id (foreignAlbumId / foreignArtistId)
+    title: str = ""
+    artist: str = ""
+    artistId: str = ""       # the artist's MusicBrainz id (aurral needs it for albums)
+    cover: str | None = None
+    by: str = ""
+
+
+@app.post("/api/music/request", dependencies=can_request + music_ok)
+async def music_request(body: MusicRequestBody):
+    """Get an album (aurral queues it; nothing twice) or follow an artist (new releases)."""
+    if body.kind == "album":
+        result = await _mreq_call(lambda: music_req.request_album(body.id, body.title, body.artist, body.artistId))
+    elif body.kind == "artist":
+        result = await _mreq_call(lambda: music_req.follow_artist(body.id))
+    else:
+        raise HTTPException(400, "kind must be album or artist")
+    entry = {"kind": body.kind, "id": body.id, "title": body.title, "artist": body.artist, "cover": body.cover,
+             "by": body.by.strip()[:40], "at": int(time.time()), "libraryId": result.get("libraryId")}
+    items = [r for r in _load_mreq() if (r.get("kind"), r.get("id")) != (body.kind, body.id)]
+    await asyncio.to_thread(_save_mreq, [entry] + items)
+    return {**entry, **{k: v for k, v in result.items() if k == "state"}}
+
+
+@app.get("/music/aurral/{path:path}", dependencies=music_ok)
+async def music_aurral_asset(path: str, request: Request):
+    """Pictures aurral serves behind its login (cover art, artist photos), relayed with the key kept here."""
+    if not music_req.enabled or not path.startswith("api/") or ".." in path:
+        raise HTTPException(404, "Not found")
+    params = {k: v for k, v in request.query_params.items() if k != "api_key"}
+    try:
+        r = await music_req.relay("/" + path, params or None)
+    except httpx.HTTPError:
+        raise HTTPException(502, "aurral unreachable")
+    if r.status_code >= 400:
+        raise HTTPException(404, "Not found")
+    return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "max-age=86400"})
+
+
+# Only these aurral paths carry audio (library songs, 30-second Deezer previews).
+_AURRAL_AUDIO = ("api/library/stream/", "api/library/file-stream/", "api/deezer/preview")
+
+
+@app.get("/music/aurral-audio/{path:path}", dependencies=music_ok)
+async def music_aurral_audio(path: str, request: Request):
+    """A song from aurral (Discover playlists), relayed with seeking (Range) support and the key kept here."""
+    if not music_req.enabled or not path.startswith(_AURRAL_AUDIO) or ".." in path:
+        raise HTTPException(404, "Not found")
+    params = {k: v for k, v in request.query_params.items() if k != "api_key"}
+    return await _relay("/" + path, params, request, "audio/mpeg", opener=music_req.open)
+
+
+@app.get("/api/music/discover", dependencies=music_ok)
+async def music_discover():
+    """aurral's Discover page for the TV: made for you, playlists, new releases, news, recommended & trending artists."""
+    if not music_req.enabled:
+        return {"enabled": False}
+    return await music_req.discover()
+
+
+@app.get("/api/music/discover/playlist/{pl_id}", dependencies=music_ok)
+async def music_discover_playlist(pl_id: str):
+    if not music_req.enabled:
+        raise HTTPException(404, "Music requests are not set up (aurral API key on the setup page)")
+    return await _mreq_call(lambda: music_req.playlist(pl_id))
+
+
+@app.post("/api/music/discover/playlist/{pl_id}/get", dependencies=can_request + music_ok)
+async def music_discover_playlist_get(pl_id: str):
+    """Get playlist: aurral keeps it in its library and downloads the songs that are missing (nothing is deleted)."""
+    if not music_req.enabled:
+        raise HTTPException(404, "Music requests are not set up (aurral API key on the setup page)")
+    return await _mreq_call(lambda: music_req.save_playlist(pl_id))
+
+
+@app.get("/api/music/requests", dependencies=music_ok)
+async def music_requests_list(days: int = 60):
+    if not music_req.enabled:
+        return {"requests": []}
+    cutoff = time.time() - days * 86400
+    items = [r for r in _load_mreq() if r.get("at", 0) >= cutoff][:40]
+
+    async def status(r: dict) -> dict:
+        if r.get("kind") == "artist":
+            return {**r, "state": "following", "status": "Following: new releases download automatically", "progress": 0.0}
+        try:
+            return {**r, **await asyncio.wait_for(music_req.album_status(r["id"], r.get("libraryId")), timeout=6)}
+        except Exception:  # noqa: BLE001
+            return {**r, "state": "wanted", "status": "Status unavailable", "progress": 0.0}
+    return {"requests": await asyncio.gather(*(status(r) for r in items))}
+
+
+# --------------------------------------------------------------------------- live TV (Tvheadend)
+
+def _logo_url(icon: str | None) -> str | None:
+    if not icon:
+        return None
+    if icon.startswith(("http://", "https://")):
+        return icon  # an internet logo: the TV loads it directly
+    return "/live/logo/" + icon.lstrip("/")
+
+
+@app.get("/api/live/channels", dependencies=live_ok)
+async def live_channels():
+    """Channels with what's on now / next. {"enabled": false} when no Tvheadend is set up."""
+    if not tvh.enabled:
+        return {"enabled": False, "channels": []}
+    try:
+        chans = await tvh.channels()
+    except tvh_mod.TvhError as e:
+        raise HTTPException(502, str(e))
+    try:
+        epg = await asyncio.wait_for(tvh.now_next(), timeout=10)
+    except Exception:  # noqa: BLE001 - the channel list works without the guide
+        epg = {}
+    try:
+        fallback = await asyncio.wait_for(tvh.fallback_profile(), timeout=5)
+    except Exception:  # noqa: BLE001
+        fallback = None
+    out = []
+    for c in chans:
+        g = epg.get(c["id"], {})
+        out.append({"id": c["id"], "number": c["number"], "name": c["name"], "logo": _logo_url(c.get("icon")),
+                    "now": g.get("now"), "next": g.get("next")})
+    return {"enabled": True, "channels": out, "fallbackProfile": fallback}
+
+
+@app.get("/api/live/schedule/{channel_id}", dependencies=live_ok)
+async def live_schedule(channel_id: str, hours: int = 24):
+    try:
+        return {"events": await tvh.schedule(channel_id, min(max(hours, 1), 72))}
+    except tvh_mod.TvhError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.get("/live/stream/{channel_id}", dependencies=live_ok)
+async def live_stream(channel_id: str, profile: str | None = None):
+    """The channel's live stream, relayed from Tvheadend (the TV never needs Tvheadend's password)."""
+    from fastapi.responses import StreamingResponse
+    path, params = tvh.stream_request(channel_id, profile)
+    try:
+        upstream = await tvh.open_stream(path, params)
+    except (tvh_mod.TvhError, httpx.HTTPError) as e:
+        raise HTTPException(502, str(e))
+
+    async def body():
+        try:
+            if upstream.is_stream_consumed:  # already read (only happens with test transports)
+                yield upstream.content
+            else:
+                async for chunk in upstream.aiter_raw(64 * 1024):
+                    yield chunk
+        finally:
+            await upstream.aclose()
+            client = upstream.extensions.get("streaminc_client")
+            if client:
+                await client.aclose()
+    return StreamingResponse(body(), media_type=upstream.headers.get("content-type", "video/mp2t"),
+                             headers={"Cache-Control": "no-store"})
+
+
+@app.get("/live/logo/{path:path}", dependencies=live_ok)
+async def live_logo(path: str):
+    try:
+        data, ctype = await tvh.logo(path)
+    except tvh_mod.TvhError:
+        raise HTTPException(404, "No logo")
+    return Response(data, media_type=ctype, headers={"Cache-Control": "max-age=86400"})
+
+
+# --------------------------------------------------------------------------- requests from a phone
+
+def _requests_file() -> str:
+    import os
+    return os.path.join(os.path.dirname(cfg.CONFIG_FILE) or ".", "requests.json")
+
+
+def _load_requests() -> list[dict]:
+    import json
+    try:
+        with open(_requests_file(), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save_requests(items: list[dict]) -> None:
+    import json
+    import os
+    path = _requests_file()
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(items[:100], f, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+class RequestBody(BaseModel):
+    type: str                 # "movie" | "series"
+    tmdbId: int | None = None
+    tvdbId: int | None = None
+    seasons: str = "first"    # series: "first" | "latest" | "all"
+    root: str | None = None   # library folder; empty = automatic (kids titles → kids folder)
+    by: str = ""              # who asked (free text, optional)
+
+
+@app.get("/api/roots", dependencies=auth)
+async def library_roots():
+    async def safe(client):
+        try:
+            return libs.public(await libs.roots(client)) if client.enabled else []
+        except ArrError:
+            return []
+    m, s = await asyncio.gather(safe(radarr), safe(sonarr))
+    return {"movieRoots": m, "seriesRoots": s}
+
+
+async def _request_series(tvdb_id: int, which: str, root: str | None) -> dict:
+    await series_add(tvdb_id, root)
+    s = await _series_in_library(tvdb_id)
+    if not s:
+        raise HTTPException(500, "Sonarr did not add the series")
+    numbers = sorted(x["seasonNumber"] for x in s.get("seasons") or [] if x["seasonNumber"] > 0)
+    if not numbers:
+        raise HTTPException(400, "This series has no seasons yet")
+    chosen = numbers if which == "all" else [numbers[-1]] if which == "latest" else [numbers[0]]
+    # Monitor the chosen seasons (and, for "all", future episodes too); nothing else changes.
+    s["monitored"] = True
+    for x in s.get("seasons") or []:
+        if x["seasonNumber"] in chosen:
+            x["monitored"] = True
+    await sonarr.put(f"/series/{s['id']}", s)
+    eps = await sonarr.get("/episode", seriesId=s["id"]) or []
+    ids = [e["id"] for e in eps if e.get("seasonNumber") in chosen]
+    if ids:
+        await sonarr.put("/episode/monitor", {"episodeIds": ids, "monitored": True})
+    if which == "all":
+        await sonarr.command("SeriesSearch", seriesId=s["id"])
+    else:
+        for n in chosen:
+            await sonarr.command("SeasonSearch", seriesId=s["id"], seasonNumber=n)
+    return {**series_card(s), "seasonNumbers": chosen}
+
+
+@app.post("/api/requests", dependencies=can_request)
+async def make_request(body: RequestBody):
+    """Request a movie or series from a phone: it is added to Radarr/Sonarr and downloaded normally (whole file,
+    kept for seeding). Nothing is ever removed."""
+    if body.type == "movie" and body.tmdbId:
+        m = await _ensure_movie(body.tmdbId, body.root or None)
+        if not m.get("hasFile") and not await _existing_movie(body.tmdbId):
+            await radarr.command("MoviesSearch", movieIds=[m["id"]])
+        card = movie_card(m)
+        seasons: list[int] = []
+    elif body.type == "series" and body.tvdbId:
+        card = await _request_series(body.tvdbId, body.seasons, body.root or None)
+        seasons = card.pop("seasonNumbers")
+    else:
+        raise HTTPException(400, "Send type=movie with tmdbId, or type=series with tvdbId")
+    entry = {
+        "type": body.type, "tmdbId": card.get("tmdbId"), "tvdbId": card.get("tvdbId"),
+        "title": card.get("title"), "year": card.get("year"), "poster": card.get("poster"),
+        "fanart": card.get("fanart"), "seasons": seasons, "by": body.by.strip()[:40],
+        "at": int(time.time()),
+    }
+    key = (entry["type"], entry["tmdbId"] if body.type == "movie" else entry["tvdbId"])
+    items = [r for r in _load_requests()
+             if (r.get("type"), r.get("tmdbId") if r.get("type") == "movie" else r.get("tvdbId")) != key]
+    await asyncio.to_thread(_save_requests, [entry] + items)
+    return entry
+
+
+async def _request_status(r: dict) -> dict:
+    out = {**r, "state": "wanted", "status": "Waiting for a release", "progress": 0.0}
+    try:
+        if r["type"] == "movie":
+            m = await _movie_in_library(r["tmdbId"])
+            if not m:
+                return {**out, "status": "Not in Radarr any more"}
+            if m.get("hasFile"):
+                return {**out, "state": "ready", "status": "Ready to watch", "progress": 1.0}
+            q = _best_queue_item(await radarr.queue_details(movieId=m["id"]))
+            if q:
+                size = q.get("size") or 0
+                done = 1 - (q.get("sizeleft") or 0) / size if size else 0.0
+                return {**out, "state": "downloading", "status": f"Downloading {done:.0%}", "progress": done}
+            return out
+        s = await _series_in_library(r["tvdbId"])
+        if not s:
+            return {**out, "status": "Not in Sonarr any more"}
+        eps = [e for e in await sonarr.get("/episode", seriesId=s["id"]) or []
+               if e.get("seasonNumber") in (r.get("seasons") or []) and _aired(e)]
+        have = sum(1 for e in eps if e.get("hasFile"))
+        queue = await sonarr.queue_details(seriesId=s["id"])
+        loading = len({q.get("episodeId") for q in queue if q.get("episodeId")})
+        total = len(eps)
+        if total and have >= total:
+            return {**out, "state": "ready", "status": f"All {total} episodes ready", "progress": 1.0}
+        parts = [f"{have} of {total} episodes ready"] + ([f"{loading} downloading"] if loading else [])
+        return {**out, "state": "downloading" if loading or have else "wanted", "status": " · ".join(parts),
+                "progress": have / total if total else 0.0}
+    except (ArrError, HTTPException, KeyError):
+        return {**out, "status": "Status unavailable"}
+
+
+@app.get("/api/requests", dependencies=auth)
+async def list_requests(days: int = 30):
+    cutoff = time.time() - days * 86400
+    items = [r for r in _load_requests() if r.get("at", 0) >= cutoff][:30]
+
+    async def capped(r: dict) -> dict:
+        # One slow Radarr/Sonarr answer must not hold up the whole list (the TV's home screen uses it).
+        try:
+            return await asyncio.wait_for(_request_status(r), timeout=6)
+        except asyncio.TimeoutError:
+            return {**r, "state": "wanted", "status": "Status unavailable (Radarr/Sonarr slow)", "progress": 0.0}
+    return {"requests": await asyncio.gather(*(capped(r) for r in items))}
+
+
+@app.get("/request", include_in_schema=False)
+async def request_ui():
+    from . import request_page
+    return Response(request_page.HTML.replace("{{VERSION}}", VERSION), media_type="text/html")
+
+
+# --------------------------------------------------------------------------- skip intro / credits
+
+import json as _json
+import os as _os
+
+
+def _markers_file() -> str:
+    return _os.path.join(_os.path.dirname(cfg.CONFIG_FILE) or ".", "markers.json")
+
+
+def _load_markers() -> dict:
+    try:
+        with open(_markers_file(), encoding="utf-8") as f:
+            return _json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_markers(data: dict) -> None:
+    path = _markers_file()
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        _json.dump(data, f, indent=1)
+    _os.replace(tmp, path)
+
+
+MARKER_KEYS = ("introStartMs", "introEndMs", "creditsBeforeEndMs")
+
+
+def _segments(src, series_key: str | None) -> dict:
+    path = src.existing_path() if src else None
+    chs = chap.chapters(path)
+    out = chap.segments(chs)
+    out["chapters"] = [{"startMs": c.start_ms, "title": c.title} for c in chs]
+    out["creditsBeforeEndMs"] = None
+    out["creditsSource"] = "chapters" if out["creditsMs"] is not None else None
+    m = _load_markers().get(series_key or "", {}) if series_key else {}
+    out["markers"] = {k: m.get(k) for k in MARKER_KEYS}
+    if out["intro"] is None and m.get("introEndMs"):
+        out["intro"] = {"startMs": m.get("introStartMs") or 0, "endMs": m["introEndMs"], "source": "series"}
+    if out["creditsMs"] is None and m.get("creditsBeforeEndMs"):
+        out["creditsBeforeEndMs"] = m["creditsBeforeEndMs"]
+        out["creditsSource"] = "series"
+    # Automatic detection fills what chapters and your markers don't cover.
+    auto = _store().get(path) if path else None
+    if auto:
+        if out["intro"] is None and auto.get("introEndMs"):
+            out["intro"] = {"startMs": auto["introStartMs"], "endMs": auto["introEndMs"], "source": "auto"}
+        if out["creditsMs"] is None and out["creditsBeforeEndMs"] is None and auto.get("creditsMs"):
+            out["creditsMs"] = auto["creditsMs"]
+            out["creditsSource"] = "auto"
+    out["autoDetected"] = bool(auto)
+    return out
+
+
+@app.get("/api/movie/{tmdb_id}/segments", dependencies=auth)
+async def movie_segments(tmdb_id: int):
+    src, _, _ = await _movie_source(tmdb_id)
+    return await asyncio.to_thread(_segments, src, f"movie:{tmdb_id}")
+
+
+@app.get("/api/episode/{episode_id}/segments", dependencies=auth)
+async def episode_segments(episode_id: int, tvdb: int | None = None):
+    src, _, e = await _episode_source(episode_id)
+    # Watching a season: make sure it gets analyzed (no-op when it already is).
+    if e and e.get("seriesId") is not None:
+        queue_season(e["seriesId"], e.get("seasonNumber", 0))
+    return await asyncio.to_thread(_segments, src, f"series:{tvdb}" if tvdb else None)
+
+
+@app.put("/api/markers/{kind}/{item_id}", dependencies=owner)
+async def put_markers(kind: str, item_id: int, values: dict[str, Any]):
+    """Remember where the intro / credits are for a whole series (kind=series, TVDB id) or a movie (kind=movie).
+    A value of null clears it. (No DELETE routes exist on the bridge on purpose.)"""
+    if kind not in ("series", "movie"):
+        raise HTTPException(400, "kind must be series or movie")
+    data = _load_markers()
+    cur = data.get(f"{kind}:{item_id}", {})
+    for k in MARKER_KEYS:
+        if k in values:
+            v = values[k]
+            if v is None:
+                cur.pop(k, None)
+            elif isinstance(v, (int, float)) and 0 <= v < 6 * 3600 * 1000:
+                cur[k] = int(v)
+            else:
+                raise HTTPException(400, f"bad value for {k}")
+    if cur:
+        data[f"{kind}:{item_id}"] = cur
+    else:
+        data.pop(f"{kind}:{item_id}", None)
+    await asyncio.to_thread(_save_markers, data)
+    return {"markers": {k: cur.get(k) for k in MARKER_KEYS}}
+
+
+# --------------------------------------------------------------------------- up next
+
+_prefetched: dict[int, float] = {}  # next-episode id -> when we asked Sonarr to search it
+
+
+def _aired(e: dict) -> bool:
+    when = e.get("airDateUtc")
+    if not when:
+        return False
+    try:
+        from datetime import datetime, timezone
+        return datetime.fromisoformat(when.replace("Z", "+00:00")) <= datetime.now(timezone.utc)
+    except ValueError:
+        return False
+
+
+async def _next_episode(episode_id: int) -> tuple[dict | None, dict]:
+    """The episode after this one (next number, else the first of the next season). Specials are skipped."""
+    cur = await _episode(episode_id)
+    eps = await sonarr.get("/episode", seriesId=cur["seriesId"], includeImages="true") or []
+    order = sorted((e for e in eps if e.get("seasonNumber", 0) > 0),
+                   key=lambda e: (e["seasonNumber"], e["episodeNumber"]))
+    key = (cur["seasonNumber"], cur["episodeNumber"])
+    nxt = next((e for e in order if (e["seasonNumber"], e["episodeNumber"]) > key), None)
+    return nxt, cur
+
+
+async def _next_card(nxt: dict, cur: dict) -> dict:
+    series = await sonarr.get(f"/series/{cur['seriesId']}")
+    queue = await sonarr.queue_details(episodeIds=nxt["id"])
+    return {
+        "id": nxt["id"],
+        "seasonNumber": nxt["seasonNumber"],
+        "episodeNumber": nxt["episodeNumber"],
+        "title": nxt.get("title") or f"Episode {nxt['episodeNumber']}",
+        "overview": nxt.get("overview") or "",
+        "airDate": nxt.get("airDate"),
+        "aired": _aired(nxt),
+        "hasFile": bool(nxt.get("hasFile")),
+        "downloading": any(q.get("episodeId") in (None, nxt["id"]) for q in queue),
+        "still": pick_image(nxt.get("images"), "screenshot"),
+        "seriesTitle": series.get("title"),
+        "tvdbId": series.get("tvdbId"),
+        "fanart": pick_image(series.get("images"), "fanart"),
+    }
+
+
+@app.get("/api/episode/{episode_id}/next", dependencies=auth)
+async def episode_next(episode_id: int):
+    nxt, cur = await _next_episode(episode_id)
+    return {"next": await _next_card(nxt, cur) if nxt else None}
+
+
+@app.post("/api/episode/{episode_id}/prefetch-next", dependencies=auth)
+async def episode_prefetch_next(episode_id: int):
+    """While you watch an episode, make sure the next one is downloading, so it plays without waiting.
+    Uses Sonarr's normal automatic search (your quality profile); never deletes or replaces anything."""
+    nxt, cur = await _next_episode(episode_id)
+    if not nxt:
+        return {"next": None, "action": "none"}
+    card = await _next_card(nxt, cur)
+    if card["hasFile"]:
+        action = "ready"
+    elif card["downloading"]:
+        action = "downloading"
+    elif not card["aired"]:
+        action = "not-aired"
+    elif time.monotonic() - _prefetched.get(nxt["id"], -1e9) < 6 * 3600:
+        action = "searching"  # asked recently: don't hammer the indexers
+    else:
+        await _monitor_episode(nxt["id"])
+        if _bridge_picks():
+            _start_episode_auto(nxt["id"], False)
+        else:
+            await sonarr.command("EpisodeSearch", episodeIds=[nxt["id"]])
+        _prefetched[nxt["id"]] = time.monotonic()
+        _searching[("episode", nxt["id"])] = time.monotonic()
+        action = "searching"
+    return {"next": card, "action": action}
+
+
+async def _episode_source(episode_id: int):
+    e = await _episode(episode_id)
+    if e.get("hasFile") and e.get("episodeFileId"):
+        f = await sonarr.get(f"/episodefile/{e['episodeFileId']}")
+        return streaming.library_source(f["path"], f.get("size") or 0, movie=False), None, e
+    queue = await sonarr.queue_details(episodeIds=episode_id)
+    queue = [q for q in queue if q.get("episodeId") in (None, episode_id)]
+    item = _best_queue_item(queue)
+    if item and item.get("protocol") == "torrent" and item.get("downloadId") and qbit.enabled:
+        src = await streaming.torrent_source(
+            qbit, item["downloadId"], e["seasonNumber"], e["episodeNumber"]
+        )
+        return src, item, e
+    return None, item, e
+
+
+@app.get("/api/episode/{episode_id}/status", dependencies=auth)
+async def episode_status(episode_id: int):
+    src, item, _ = await _episode_source(episode_id)
+    return await _status("episode", episode_id, src, item, f"/stream/episode/{episode_id}")
+
+
+@app.api_route("/stream/episode/{episode_id}", methods=["GET", "HEAD"], dependencies=auth)
+async def stream_episode(episode_id: int, request: Request):
+    src, _, _ = await _episode_source(episode_id)
+    if not src:
+        raise HTTPException(404, "Nothing playable yet for this episode")
+    if src.torrent:
+        await qbit.ensure_streaming_mode(src.torrent.hash, src.torrent.file_index)
+    return await streaming.serve(src, request, qbit)
+
+
+# --------------------------------------------------------------------------- status
+
+def _none_status() -> dict:
+    return {"state": "none", "progress": 0.0, "buffered": 0.0, "playable": False, "streamPath": None}
+
+
+def _best_queue_item(queue: list[dict]) -> dict | None:
+    if not queue:
+        return None
+    torrents = [q for q in queue if q.get("protocol") == "torrent" and q.get("downloadId")]
+    return (torrents or queue)[0]
+
+
+async def _status(kind: str, key: int, src, item, path: str) -> dict:
+    if src and not src.torrent:
+        _searching.pop((kind, key), None)
+        return {"state": "ready", "progress": 1.0, "buffered": 1.0, "playable": True,
+                "streamPath": path, "fileName": src.name}
+    if item:
+        _searching.pop((kind, key), None)
+        size = item.get("size") or 0
+        left = item.get("sizeleft") or 0
+        out = {
+            "state": "downloading",
+            "progress": round(1 - left / size, 4) if size else 0.0,
+            "buffered": 0.0,
+            "playable": False,
+            "streamPath": None,
+            "release": item.get("title"),
+            "timeLeft": item.get("timeleft"),
+            "message": "; ".join(
+                m for sm in item.get("statusMessages") or [] for m in sm.get("messages") or []
+            ) or item.get("errorMessage"),
+        }
+        if item.get("protocol") != "torrent":
+            out["message"] = "Usenet downloads can be played after import."
+        if src and src.torrent:
+            # Make sure qBittorrent is downloading in order as early as possible.
+            await qbit.ensure_streaming_mode(src.torrent.hash, src.torrent.file_index)
+            t = await qbit.torrent(src.torrent.hash)
+            ready = await streaming.ready_from_start(qbit, src)
+            # Start once ~20 MB (or 1% of the file, whichever is larger) is ready from the beginning.
+            need = min(src.size, max(20 * 1024 * 1024, src.size // 100))
+            out["buffered"] = round(min(1.0, ready / need), 3) if need else 1.0
+            out["readyBytes"] = ready
+            out["playable"] = ready >= need or (t or {}).get("progress", 0) >= 1
+            out["streamPath"] = path
+            out["fileName"] = src.name
+            if t:
+                out["progress"] = round(t.get("progress", 0), 4)
+                out["downloadSpeed"] = t.get("dlspeed")
+                out["sequential"] = bool(t.get("seq_dl"))
+                out["seeds"] = t.get("num_seeds")
+                out["peers"] = t.get("num_leechs")
+        return out
+    started = _searching.get((kind, key))
+    if (kind, key) in _auto_running or (started and time.monotonic() - started < SEARCH_GRACE):
+        return {**_none_status(), "state": "searching"}
+    if (kind, key) in _auto_failed:
+        return {**_none_status(), "message": _auto_failed[(kind, key)]}
+    return _none_status()
+
+
+# --------------------------------------------------------------------------- activity
+
+@app.get("/api/activity", dependencies=auth)
+async def activity():
+    """Downloads in progress and torrents that are seeding."""
+    async def queue(client: ArrClient, kind: str):
+        if not client.enabled:
+            return []
+        data = await client.get("/queue", pageSize=200, includeMovie="true", includeSeries="true",
+                                includeEpisode="true")
+        out = []
+        for q in (data or {}).get("records", []):
+            size = q.get("size") or 0
+            title = (q.get("movie") or q.get("series") or {}).get("title") or q.get("title")
+            ep = q.get("episode") or {}
+            if ep:
+                title = f"{title} S{ep.get('seasonNumber', 0):02d}E{ep.get('episodeNumber', 0):02d}"
+            out.append({
+                "kind": kind,
+                "title": title,
+                "release": q.get("title"),
+                "progress": round(1 - (q.get("sizeleft") or 0) / size, 4) if size else 0,
+                "status": q.get("trackedDownloadState") or q.get("status"),
+                "timeLeft": q.get("timeleft"),
+                "tmdbId": (q.get("movie") or {}).get("tmdbId"),
+                "episodeId": q.get("episodeId"),
+                "tvdbId": (q.get("series") or {}).get("tvdbId"),
+            })
+        return out
+
+    async def seeding():
+        if not qbit.enabled:
+            return []
+        r = await qbit._json("/torrents/info", filter="completed", sort="added_on", reverse="true")
+        return [{
+            "name": t["name"], "size": t.get("size"), "ratio": round(t.get("ratio", 0), 2),
+            "uploadSpeed": t.get("upspeed"), "state": t.get("state"), "category": t.get("category"),
+        } for t in r[:200]]
+
+    results = await asyncio.gather(queue(radarr, "movie"), queue(sonarr, "episode"), seeding(),
+                                   return_exceptions=True)
+    m, s, seed = [[] if isinstance(x, Exception) else x for x in results]
+    return {"downloading": m + s, "seeding": seed}
+
+
+# --------------------------------------------------------------------------- libraries (root folders)
+
+class Move(BaseModel):
+    root: str
+
+
+@app.post("/api/movie/{tmdb_id}/move", dependencies=owner)
+async def movie_move(tmdb_id: int, body: Move):
+    """Move a movie to another library folder (e.g. Kids movies). Radarr moves the files;
+    on the same disk this is a rename, so hardlinks to the seeding torrent stay intact."""
+    m = await _movie_in_library(tmdb_id)
+    if not m:
+        raise HTTPException(404, "Movie is not in Radarr")
+    roots = await libs.roots(radarr)
+    if not any(r["path"] == body.root.rstrip("/") for r in roots):
+        raise HTTPException(400, f"{body.root} is not a Radarr root folder")
+    await radarr.put("/movie/editor", {"movieIds": [m["id"]], "rootFolderPath": body.root, "moveFiles": True})
+    return {"ok": True}
+
+
+@app.post("/api/series/{tvdb_id}/move", dependencies=owner)
+async def series_move(tvdb_id: int, body: Move):
+    s = await _series_in_library(tvdb_id)
+    if not s:
+        raise HTTPException(404, "Series is not in Sonarr")
+    roots = await libs.roots(sonarr)
+    if not any(r["path"] == body.root.rstrip("/") for r in roots):
+        raise HTTPException(400, f"{body.root} is not a Sonarr root folder")
+    await sonarr.put("/series/editor", {"seriesIds": [s["id"]], "rootFolderPath": body.root, "moveFiles": True})
+    return {"ok": True}
+
+
+def _under(path: str | None, root: str) -> bool:
+    return bool(path) and (path.rstrip("/") + "/").startswith(root.rstrip("/") + "/")
+
+
+async def _move_failure(client: ArrClient, names: tuple[str, ...]) -> str | None:
+    """Message of a recent failed move job in Radarr/Sonarr, if any."""
+    try:
+        cmds = await client.get("/command") or []
+    except ArrError:
+        return None
+    for c in sorted(cmds, key=lambda c: c.get("queued") or "", reverse=True):
+        if c.get("name") in names and c.get("status") == "failed":
+            return c.get("message") or c.get("exception") or "the move job failed"
+        if c.get("name") in names:
+            return None  # newest move job didn't fail
+    return None
+
+
+@app.get("/api/movie/{tmdb_id}/location", dependencies=auth)
+async def movie_location(tmdb_id: int, root: str):
+    """Has a move to `root` finished? done = the file is in the new folder (or there is no file to move)."""
+    m = await _movie_in_library(tmdb_id)
+    if not m:
+        raise HTTPException(404, "Movie is not in Radarr")
+    f = m.get("movieFile") or {}
+    path = f.get("path") or (m.get("path", "") + "/" + f.get("relativePath", "") if f else "")
+    done = not m.get("hasFile") or (_under(m.get("path"), root) and _under(path, root))
+    failed = None if done else await _move_failure(radarr, ("MoveMovie", "BulkMoveMovie", "RenameMovie"))
+    return {"done": done, "failed": failed}
+
+
+@app.get("/api/series/{tvdb_id}/location", dependencies=auth)
+async def series_location(tvdb_id: int, root: str):
+    s = await _series_in_library(tvdb_id)
+    if not s:
+        raise HTTPException(404, "Series is not in Sonarr")
+    files = await sonarr.get("/episodefile", seriesId=s["id"]) or []
+    done = _under(s.get("path"), root) and all(_under(f.get("path"), root) for f in files)
+    failed = None if done else await _move_failure(sonarr, ("MoveSeries", "BulkMoveSeries", "RenameSeries"))
+    return {"done": done, "failed": failed}
+
+
+# --------------------------------------------------------------------------- subtitles
+
+@app.get("/api/subtitles/file/{sid}", dependencies=auth)
+async def subtitle_file(sid: str, offset: int = 0):
+    """offset: milliseconds to shift the subtitle (positive = later), for the sync control."""
+    try:
+        text, mime = await subs.fetch(sid)
+        if offset and mime == "application/x-subrip":
+            text = subs.shift_srt(text, offset)
+    except KeyError:
+        raise HTTPException(404, "Unknown subtitle; open the subtitle menu again") from None
+    except subs.SubtitleError as e:
+        raise HTTPException(e.status, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Could not prepare the subtitle: {e}") from e
+    return Response(content=text.encode("utf-8"), media_type=f"{mime}; charset=utf-8")
+
+
+class SavedSubtitle(BaseModel):
+    id: str = ""
+    lang: str = ""
+    langName: str = ""
+    provider: str = ""
+    label: str = ""
+    offset: int = 0
+    off: bool = False
+
+
+@app.get("/api/subtitles/saved/{kind}/{item_id:int}", dependencies=auth)
+async def subtitle_saved(kind: str, item_id: int):
+    """The subtitle this movie/episode used last time (downloaded once, kept in /config/subtitles)."""
+    return {"saved": await asyncio.to_thread(subs.saved, f"{kind}:{item_id}")}
+
+
+@app.put("/api/subtitles/saved/{kind}/{item_id:int}", dependencies=auth)
+async def subtitle_save(kind: str, item_id: int, body: SavedSubtitle):
+    if kind not in ("movie", "episode"):
+        raise HTTPException(404, "kind must be movie or episode")
+    try:
+        return {"saved": await asyncio.to_thread(subs.save, f"{kind}:{item_id}", body.model_dump())}
+    except KeyError:
+        raise HTTPException(404, "That subtitle isn't downloaded on the bridge") from None
+    except OSError as e:
+        raise HTTPException(500, f"Could not save: {e}") from e
+
+
+@app.get("/api/subtitles/{kind}/{item_id:int}", dependencies=auth)
+async def subtitle_search(kind: str, item_id: int, langs: str = ""):
+    """kind: movie (id = tmdbId) or episode (id = Sonarr episode id)."""
+    if kind == "movie":
+        m = await _movie_in_library(item_id) or await radarr.get("/movie/lookup/tmdb", tmdbId=item_id)
+        m = m or {}
+        q = subs.Query(kind="movie", imdb_id=m.get("imdbId") or "", title=m.get("title") or "", year=m.get("year"))
+        src = (await _movie_source(item_id))[0] if m.get("id") else None
+    elif kind == "episode":
+        e = await _episode(item_id)
+        series = await sonarr.get(f"/series/{e['seriesId']}")
+        q = subs.Query(kind="series", imdb_id=series.get("imdbId") or "", season=e["seasonNumber"],
+                       episode=e["episodeNumber"], title=series.get("title") or "", year=series.get("year"))
+        src = (await _episode_source(item_id))[0]
+    else:
+        raise HTTPException(404, "kind must be movie or episode")
+    if not q.imdb_id:
+        return {"subtitles": [], "message": "No IMDb id for this title, so subtitles can't be looked up."}
+    if not subs.all_providers(subs._http):
+        return {"subtitles": [], "message": "No subtitle services configured on the bridge setup page."}
+    q.filename = src.name.removesuffix(".!qB") if src else ""
+    q.size = src.size if src else 0
+    q.languages = [x for x in langs.split(",") if x]
+    found = await subs.search(q)
+    return {"subtitles": found[:80]}
+
+
+# --------------------------------------------------------------------------- setup web page
+
+# --------------------------------------------------------------------------- users & invites (optional add-on)
+
+class InviteBody(BaseModel):
+    name: str = ""
+    kind: str = "standard"
+    canRequest: bool | None = None
+    liveTv: bool = True
+    music: bool = True
+    validDays: float = 7
+    uses: int = 1
+    accessDays: float | None = None
+
+
+class JoinBody(BaseModel):
+    code: str
+    name: str = ""
+    device: str = ""
+
+
+_join_fails: dict[str, list[float]] = {}
+
+
+def _client_ip(request: Request) -> str:
+    """The real address, also for invite joins that come from outside through the secure port's gate."""
+    ip = request.client.host if request.client else "?"
+    if ip == "127.0.0.1" and request.headers.get("x-streaminc-unpaired") == "1":
+        return request.headers.get("x-forwarded-for", ip)
+    return ip
+
+
+def _join_guard(request: Request) -> None:
+    """At most 10 wrong codes per address in 10 minutes (invite codes can't be guessed by trying)."""
+    ip = _client_ip(request)
+    now = time.time()
+    _join_fails[ip] = [t for t in _join_fails.get(ip, []) if now - t < 600]
+    if len(_join_fails[ip]) >= 10:
+        raise HTTPException(429, "Too many wrong codes. Wait 10 minutes and try again.")
+
+
+def _join_failed(request: Request) -> None:
+    _join_fails.setdefault(_client_ip(request), []).append(time.time())
+
+
+def _invite_link(request: Request, code: str) -> str:
+    return str(request.base_url).rstrip("/") + "/join/" + code
+
+
+def _remote_join() -> dict:
+    """Joining from outside: in the streaminc app, this address + the invite code (only with remote access set up)."""
+    if not settings.remote_host:
+        return {}
+    return {"remoteAddress": f"https://{settings.remote_host}:{int(settings.remote_port or TLS_PORT)}"}
+
+
+# --------------------------------------------------------------------------- secure connection (own CA + TLS gate)
+
+import os as _os_env
+
+TLS_PORT = int(_os_env.environ.get("TLS_PORT", "8788"))
+HTTP_PORT = int(_os_env.environ.get("PORT", "8787"))
+_authority: tls_mod.Authority | None = None
+_gate: tls_mod.Gate | None = None
+
+
+def authority() -> tls_mod.Authority:
+    """The bridge's own certificate authority, in /config/tls (made on first use)."""
+    global _authority
+    folder = _os_path.join(_os_path.dirname(cfg.CONFIG_FILE) or ".", "tls")
+    if _authority is None or _authority.folder != folder:
+        _authority = tls_mod.Authority(folder)
+    return _authority
+
+
+async def _start_gate() -> None:
+    global _gate
+    try:
+        _gate = tls_mod.Gate(await asyncio.to_thread(authority), TLS_PORT, HTTP_PORT)
+        await _gate.start()
+    except Exception as e:  # noqa: BLE001 - the bridge must start anyway (plain port keeps working)
+        _gate = None
+        print(f"Secure connection not started: {e}")
+
+
+async def _gate_reload() -> None:
+    if _gate is not None:
+        await _gate.restart()
+
+
+def _secure_info() -> dict:
+    a = authority()
+    return {"port": TLS_PORT, "running": bool(_gate and _gate.running), "error": _gate.error if _gate else None,
+            "caFingerprint": a.ca_fingerprint(), "caShort": tls_mod.short(a.ca_fingerprint())}
+
+
+# --------------------------------------------------------------------------- remote access (optional)
+
+duckdns = remote_mod.DuckDns()
+own_ddns = remote_mod.CustomDdns()
+
+
+def _remote_info() -> dict:
+    """Where apps can reach the secure port from outside your home (only when set up)."""
+    if not settings.remote_host:
+        return {}
+    return {"remote": {"host": settings.remote_host, "port": int(settings.remote_port or TLS_PORT)}}
+
+
+async def _duckdns_loop() -> None:
+    while True:
+        try:
+            await duckdns.update(settings.duckdns_domain, settings.duckdns_token)
+            await own_ddns.update(settings.ddns_update_url)
+        except Exception:  # noqa: BLE001 - never let the updater stop
+            pass
+        await asyncio.sleep(remote_mod.DUCKDNS_EVERY)
+
+
+@app.get("/api/remote/check", dependencies=owner)
+async def remote_check():
+    """Does remote access work? Name → your home's address → the secure port answers as your bridge."""
+    if settings.duckdns_token:
+        await duckdns.update(settings.duckdns_domain, settings.duckdns_token)
+    if settings.ddns_update_url:
+        await own_ddns.update(settings.ddns_update_url)
+    out = await remote_mod.check(settings.remote_host, int(settings.remote_port or TLS_PORT), authority().ca_pem())
+    return {**out, "duckdns": duckdns.last, "ddns": own_ddns.last, "host": settings.remote_host, "port": int(settings.remote_port or TLS_PORT)}
+
+
+class EnrollBody(BaseModel):
+    publicKey: str
+    name: str = ""
+
+
+@app.post("/api/devices/enroll", dependencies=auth)
+async def device_enroll(body: EnrollBody, request: Request):
+    """Pair a device for the secure connection: it sends the public half of its own key and gets its certificate.
+    Allowed with the owner key or an invited user's key (the device then belongs to that user)."""
+    u = _user(request)
+    # From outside without a certificate (the gate marks it): only a device that just joined with an invite code.
+    # The owner's own devices pair at home.
+    if request.headers.get("x-streaminc-unpaired") == "1" and request.client and request.client.host == "127.0.0.1" and not u:
+        raise HTTPException(403, "Pair your own devices at home (from outside, only invited devices can pair).")
+    try:
+        rec = await asyncio.to_thread(authority().issue, body.publicKey, body.name or request.headers.get("user-agent", ""),
+                                      u["id"] if u else "owner")
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {**rec, "port": TLS_PORT}
+
+
+@app.get("/api/devices", dependencies=owner)
+async def devices_list():
+    names = {u["id"]: u["name"] for u in users_store.list()}
+    devs = [{**d, "ownerName": "Owner" if d.get("owner") == "owner" else names.get(d.get("owner"), "?")}
+            for d in await asyncio.to_thread(authority().devices)]
+    return {"devices": devs, **_secure_info()}
+
+
+@app.put("/api/devices/{serial}", dependencies=owner)
+async def device_update(serial: str, changes: dict[str, Any]):
+    """Revoke a device (its certificate stops working at once) or restore it. Nothing is deleted."""
+    try:
+        d = await asyncio.to_thread(authority().set_revoked, serial, bool(changes.get("revoked")))
+    except KeyError:
+        raise HTTPException(404, "No such device")
+    await _gate_reload()
+    return d
+
+
+@app.get("/api/secure", dependencies=auth)
+async def secure_info():
+    return _secure_info()
+
+
+# --------------------------------------------------------------------------- app updates (TV, phone, Windows)
+
+@app.get("/api/apps", dependencies=auth)
+async def apps_available():
+    """The newest TV / phone / Windows app this bridge has (from the update zip); apps offer to update."""
+    return await asyncio.to_thread(appupdates.available)
+
+
+@app.get("/apps/{name}", dependencies=auth)
+async def app_download(name: str):
+    from fastapi.responses import FileResponse
+    path = await asyncio.to_thread(appupdates.file_path, name)
+    if not path:
+        raise HTTPException(404, "No such app file")
+    media = "application/vnd.android.package-archive" if name.endswith(".apk") else "application/zip"
+    return FileResponse(path, media_type=media, filename=name)
+
+
+# --------------------------------------------------------------------------- watched ✓ / Continue watching sync
+
+def _watch_store() -> watch_mod.WatchStore:
+    return watch_mod.WatchStore(_os_path.join(_os_path.dirname(cfg.CONFIG_FILE) or ".", "watch"))
+
+
+def _account(request: Request) -> str:
+    """Whose Watched ✓ / Continue watching: the account, per profile (the main profile keeps the old history)."""
+    acct = _account_id(request)
+    pid = _profile(request)["id"]
+    return acct if pid == profiles_mod.MAIN else f"{acct}.{pid}"
+
+
+@app.post("/api/diag/player", dependencies=auth)
+async def diag_player(body: dict):
+    """An app reports that playback stopped early / failed (shown in the setup page's Playback log)."""
+    streaming.log_player(body if isinstance(body, dict) else {})
+    return {"ok": True}
+
+
+@app.get("/api/diag/playback", dependencies=owner)
+async def diag_playback():
+    """The last stream requests (file, sizes, bytes sent, how each ended) and the apps' reports, newest first."""
+    return {"entries": list(reversed(streaming.LOG))}
+
+
+def _profile_features(request: Request) -> dict:
+    f = _features(_user(request))
+    if _profile(request).get("kids"):   # a Kids profile: watch only, no downloads / requests
+        f["requests"] = False
+        f["musicRequests"] = False
+    return f
+
+
+class ProfileBody(BaseModel):
+    name: str = ""
+    kids: bool = False
+    color: int = 0
+    pin: str | None = None
+
+
+class PinBody(BaseModel):
+    pin: str | None = None      # the current PIN (when one is set)
+    newPin: str | None = None   # the new one; null = no PIN
+
+
+def _profiles_guard(request: Request, pin: str | None) -> None:
+    """Adding / changing profiles or the PIN: not from a Kids profile, and with the PIN when one is set."""
+    if _profile(request).get("kids"):
+        raise HTTPException(403, "Switch to a grown-up profile first")
+    try:
+        ok = _profiles_store().check_pin(_account_id(request), pin, _client_ip(request))
+    except PermissionError as e:
+        raise HTTPException(429, str(e)) from e
+    if not ok:
+        raise HTTPException(403, "Wrong PIN")
+
+
+@app.get("/api/profiles", dependencies=auth)
+async def profiles_list(request: Request):
+    """Who's watching: this account's profiles, the one in use, and whether a PIN is set."""
+    u = _user(request)
+    out = await asyncio.to_thread(_profiles_store().list, _account_id(request), (u or {}).get("name") or "")
+    return {**out, "current": _profile(request)}
+
+
+@app.post("/api/profiles", dependencies=auth)
+async def profiles_add(body: ProfileBody, request: Request):
+    _profiles_guard(request, body.pin)
+    try:
+        return await asyncio.to_thread(_profiles_store().add, _account_id(request), body.name, body.kids, body.color)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.put("/api/profiles/{profile_id}", dependencies=auth)
+async def profiles_update(profile_id: str, changes: dict[str, Any], request: Request):
+    """Rename, colour, Kids on/off, or remove (hidden; its history stays). Needs the PIN when one is set."""
+    _profiles_guard(request, changes.pop("pin", None))
+    try:
+        return await asyncio.to_thread(_profiles_store().update, _account_id(request), profile_id,
+                                       {k: v for k, v in changes.items() if k in ("name", "color", "kids", "hidden")})
+    except KeyError:
+        raise HTTPException(404, "No such profile")
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/profiles/pin", dependencies=auth)
+async def profiles_pin(body: PinBody, request: Request):
+    """Set, change or remove the PIN (asked when leaving a Kids profile and for changing profiles)."""
+    _profiles_guard(request, body.pin)
+    try:
+        await asyncio.to_thread(_profiles_store().set_pin, _account_id(request), body.newPin or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"pinSet": bool(body.newPin)}
+
+
+@app.post("/api/profiles/unlock", dependencies=auth)
+async def profiles_unlock(body: PinBody, request: Request):
+    """Leaving a Kids profile for a grown-up one: is this the PIN?"""
+    try:
+        ok = await asyncio.to_thread(_profiles_store().check_pin, _account_id(request), body.pin, _client_ip(request))
+    except PermissionError as e:
+        raise HTTPException(429, str(e)) from e
+    if not ok:
+        raise HTTPException(403, "Wrong PIN")
+    return {"ok": True}
+
+
+@app.get("/api/watch", dependencies=auth)
+async def watch_get(request: Request):
+    """Watched ✓ and Continue watching for this account (the same on every device)."""
+    return await asyncio.to_thread(_watch_store().get, _account(request))
+
+
+@app.put("/api/watch", dependencies=auth)
+async def watch_put(body: dict[str, Any], request: Request):
+    """Changes from one device (newest wins); returns everything, so the device can catch up too."""
+    return await asyncio.to_thread(_watch_store().merge, _account(request), body)
+
+
+@app.get("/api/users", dependencies=owner)
+async def users_list(request: Request):
+    users = [{**u, "link": _invite_link(request, u["code"]) if u.get("code") else None} for u in users_store.list()]
+    return {"users": [u for u in users if not u.get("mergedInto")],
+            "merged": [u for u in users if u.get("mergedInto")],
+            # older one-off invites (each made a new user); new users have their own code instead
+            "invites": [{**i, "link": _invite_link(request, i["code"]), **_remote_join()} for i in users_store.invites() if not i.get("user")],
+            "ownerKeySet": bool(settings.api_key), **_remote_join()}
+
+
+class UserBody(BaseModel):
+    name: str = ""
+    kind: str = "standard"
+    canRequest: bool | None = None
+    liveTv: bool = True
+    music: bool = True
+    accessDays: float | None = None
+
+
+@app.post("/api/users", dependencies=owner)
+async def user_create(body: UserBody, request: Request):
+    """A person, with their own invite code: every device that uses it joins this same user (shared profiles,
+    Continue watching, Watched)."""
+    try:
+        user, code = await asyncio.to_thread(users_store.create_user, body.name, body.kind, body.canRequest, body.liveTv,
+                                             body.music, body.accessDays)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except OSError as e:
+        raise HTTPException(500, f"Could not save users.json: {e}") from e
+    return {"user": user, "code": code, "link": _invite_link(request, code), **_remote_join()}
+
+
+@app.post("/api/users/{user_id}/code", dependencies=owner)
+async def user_new_code(user_id: str, request: Request):
+    """A new invite code for this user (the old one stops; devices already in keep working)."""
+    try:
+        code = await asyncio.to_thread(users_store.new_code, user_id)
+    except KeyError:
+        raise HTTPException(404, "No such user")
+    return {"code": code, "link": _invite_link(request, code), **_remote_join()}
+
+
+class MergeBody(BaseModel):
+    into: str
+
+
+def _merge_account_data(source: str, target: str) -> None:
+    """History and profiles of a merged user go to the user that stays (newest change wins). The source's files stay."""
+    ws, ps = _watch_store(), _profiles_store()
+    mapping = ps.import_from(source, target)
+    for spid, dpid in mapping.items():
+        src = source if spid == profiles_mod.MAIN else f"{source}.{spid}"
+        dst = target if dpid == profiles_mod.MAIN else f"{target}.{dpid}"
+        ws.merge(dst, ws.get(src))
+
+
+@app.post("/api/users/{user_id}/merge", dependencies=owner)
+async def user_merge(user_id: str, body: MergeBody):
+    """The same person twice: user_id's devices, profiles and history join body.into; user_id is hidden (kept)."""
+    try:
+        out = await asyncio.to_thread(users_store.merge, user_id, body.into)
+    except KeyError:
+        raise HTTPException(404, "No such user")
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    await asyncio.to_thread(_merge_account_data, user_id, body.into)
+    await asyncio.to_thread(authority().move_owner, user_id, body.into)
+    return out
+
+
+@app.post("/api/invites", dependencies=owner)
+async def invite_create(body: InviteBody, request: Request):
+    try:
+        inv = await asyncio.to_thread(users_store.create_invite, body.name, body.kind, body.canRequest, body.liveTv,
+                                      body.music, body.validDays, body.uses, body.accessDays)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except OSError as e:
+        raise HTTPException(500, f"Could not save users.json: {e}") from e
+    return {**inv, "link": _invite_link(request, inv["code"]), **_remote_join()}
+
+
+@app.post("/api/invites/{code}/cancel", dependencies=owner)
+async def invite_cancel(code: str):
+    try:
+        return await asyncio.to_thread(users_store.cancel_invite, code)
+    except KeyError:
+        raise HTTPException(404, "No such invite")
+
+
+@app.put("/api/users/{user_id}", dependencies=owner)
+async def user_update(user_id: str, changes: dict[str, Any]):
+    """Change what a user may do, or revoke / restore them (nobody is ever deleted)."""
+    try:
+        out = await asyncio.to_thread(users_store.update, user_id, changes)
+    except KeyError:
+        raise HTTPException(404, "No such user")
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    if "revoked" in changes:  # a revoked user's devices lose their secure connection too (and get it back)
+        if await asyncio.to_thread(authority().revoke_owner, user_id, bool(changes["revoked"])):
+            await _gate_reload()
+    return out
+
+
+@app.get("/api/join/{code}")
+async def join_peek(code: str, request: Request):
+    """What an invite is for (no key needed: the code is the secret)."""
+    _join_guard(request)
+    inv = users_store.peek(code)
+    if inv is None:
+        _join_failed(request)
+        raise HTTPException(404, "This invite code isn't valid (wrong, used up, cancelled or expired)")
+    u = users_store.get(inv["user"]) if inv.get("user") else None
+    return {"code": inv["code"], "name": (u or inv).get("name") or "", "kind": (u or inv).get("kind") or "standard"}
+
+
+@app.post("/api/join")
+async def join(body: JoinBody, request: Request):
+    """Redeem an invite code (TV or phone): returns this device's own key."""
+    _join_guard(request)
+    got = await asyncio.to_thread(users_store.redeem, body.code, body.name,
+                                  body.device or request.headers.get("user-agent", ""))
+    if got is None:
+        _join_failed(request)
+        raise HTTPException(404, "This invite code isn't valid (wrong, used up, cancelled or expired)")
+    user, key = got
+    return {"key": key, "user": _whoami(user)}
+
+
+@app.get("/join/{code}", include_in_schema=False)
+async def join_page(code: str):
+    from . import join_page as jp
+    return Response(jp.page(users_mod.normalize_code(code), VERSION), media_type="text/html")
+
+
+@app.get("/", include_in_schema=False)
+async def setup_ui():
+    """Web page to configure the bridge: http://SERVER:8787/"""
+    return setup_page.page()
+
+
+@app.get("/api/config", dependencies=owner)
+async def get_config():
+    return {"values": cfg.export(settings), "configFile": cfg.CONFIG_FILE}
+
+
+@app.post("/api/config", dependencies=owner)
+async def save_config(values: dict[str, Any]):
+    old_host = settings.remote_host
+    try:
+        cfg.apply(settings, values)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    if settings.remote_host != old_host:  # the bridge's certificate also carries the public name
+        try:
+            await asyncio.to_thread(authority().make_server_cert, [settings.remote_host] if settings.remote_host else [])
+            await _gate_reload()
+        except Exception:  # noqa: BLE001 - informational only (apps pin the CA, not the name)
+            pass
+    try:
+        cfg.save(settings)
+    except OSError as e:
+        raise HTTPException(
+            500, f"Could not write {cfg.CONFIG_FILE}: {e}. Mount a writable folder at /config."
+        ) from e
+    rebuild_clients()
+    return {"ok": True}
+
+
+@app.post("/api/config/test/{service}", dependencies=owner)
+async def test_config(service: str, values: dict[str, Any]):
+    """Try the values typed in the form without saving them."""
+    tmp = cfg.Settings()
+    for k, v in cfg.export(settings).items():
+        setattr(tmp, k, v)
+    try:
+        cfg.apply(tmp, values)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    r, s, q, t = make_clients(tmp)
+    try:
+        if service in ("radarr", "sonarr"):
+            client = r if service == "radarr" else s
+            if not client.enabled:
+                return {"ok": False, "error": "Enter the URL and API key"}
+            status, roots, profiles = await asyncio.gather(
+                client.system_status(), client.get("/rootfolder"), client.get("/qualityprofile")
+            )
+            return {
+                "ok": True,
+                "message": f"Connected to {status.get('appName', service)} {status.get('version', '')}",
+                "rootFolders": [x["path"] for x in roots or []],
+                "profiles": [x["name"] for x in profiles or []],
+            }
+        if service == "qbittorrent":
+            if not q.enabled:
+                return {"ok": False, "error": "Enter the URL"}
+            return {"ok": True, "message": f"Connected to qBittorrent {await q.version()}"}
+        if service == "subtitles":
+            from .config import settings as live
+            saved = {k: getattr(live, k) for k in ("subtitle_addons", "romanian_sources", "subsro_api_key")}
+            for k in saved:
+                setattr(live, k, getattr(tmp, k))
+            try:
+                q = subs.Query(kind="movie", imdb_id="tt0133093", title="The Matrix", year=1999, languages=["ro"])
+                rows = []
+                for p in subs.all_providers(subs._http):
+                    try:
+                        found = await p.search(q)
+                        ro = [f for f in found if subs.norm_lang(f.lang) == "ro"]
+                        rows.append({"name": p.name, "ok": True, "count": len(ro)})
+                    except Exception as e:  # noqa: BLE001
+                        msg = str(e)
+                        if "403" in msg:
+                            msg = "blocked (HTTP 403) — the site refuses this connection"
+                        rows.append({"name": p.name, "ok": False, "error": msg[:160]})
+            finally:
+                for k, v in saved.items():
+                    setattr(live, k, v)
+            good = sum(1 for r in rows if r["ok"])
+            return {"ok": good > 0, "message": f"{good} of {len(rows)} sources answered", "sources": rows,
+                    "error": "No source answered" if not good else None}
+        if service == "aurral":
+            if not (tmp.music_url and tmp.music_api_key):
+                return {"ok": False, "error": "Enter the music server address and the aurral API key"}
+            a2 = mreq.AurralRequests(tmp.music_url, tmp.music_api_key)
+            st = await a2.status()
+            await a2.search("test")
+            return {"ok": True, "message": f"aurral {st.get('version', '')} accepts the key: music requests go to aurral"}
+        if service == "music":
+            m2 = make_music(tmp)
+            if not m2.enabled:
+                return {"ok": False, "error": "Enter the music server address and username"}
+            info = await m2.ping()
+            artists = await m2.artists()
+            return {"ok": True, "message": f"{info['server']} {info['version'] or ''} works: {len(artists)} artists"}
+        if service == "tvheadend":
+            t2 = make_tvh(tmp)
+            if not t2.enabled:
+                return {"ok": False, "error": "Enter the Tvheadend address (e.g. http://192.168.1.20:9981)"}
+            info = await t2.server_info()
+            chans = await t2.channels(ttl=0)
+            try:
+                profs, fb = await t2.profiles(), await t2.fallback_profile()
+            except tvh_mod.TvhError:
+                profs, fb = [], None
+            extra = (f"; stream profiles: {', '.join(profs)}" if profs else "") + (
+                f"; channels the TV can't decode will use \"{fb}\"" if fb else
+                "; no transcoding profile found (add one in Tvheadend → Stream → Stream profiles for SD/MPEG-2 channels)")
+            return {"ok": True, "message": f"Tvheadend {info.get('sw_version', '')} works: {len(chans)} channels{extra}"}
+        if service == "mdblist":
+            m = ext_ratings.MdbList(tmp.mdblist_key)
+            if not m.enabled:
+                return {"ok": False, "error": "Enter an MDBList key (or leave empty to skip)"}
+            got = await m.fetch("movie", 550)  # Fight Club
+            if not got:
+                return {"ok": False, "error": "MDBList answered without ratings (daily limit reached, or try later)"}
+            return {"ok": True, "message": "MDBList works: " + ", ".join(f"{r['label']} {r['display']}" for r in got)}
+        if service == "tmdb":
+            if not t.enabled:
+                return {"ok": False, "error": "Enter a TMDB key (or leave empty to skip)"}
+            data = await t.get("/movie/now_playing", ttl=0, region=tmp.tmdb_region)
+            return {"ok": True, "message": f"TMDB works: {len(data.get('results', []))} movies in cinemas in {tmp.tmdb_region}"}
+    except (ArrError, QbitError) as e:
+        return {"ok": False, "error": str(e)}
+    except Exception as e:  # noqa: BLE001 - shown to the user in the page
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    raise HTTPException(404, "unknown service")
+
+
+@app.get("/api/config/pathcheck", dependencies=owner)
+async def path_check():
+    """Take a few real files from Radarr/Sonarr/qBittorrent and check the bridge can see them."""
+    import os
+
+    samples: list[tuple[str, str]] = []
+
+    async def radarr_files():
+        if radarr.enabled:
+            movies, roots = await asyncio.gather(radarr.get("/movie"), libs.roots(radarr))
+            done = set()
+            for m in movies:
+                root = libs.item_root(m, roots)
+                if m.get("movieFile") and root not in done:
+                    done.add(root)
+                    samples.append((f"Radarr '{libs.label(root or '/')}'", m["movieFile"]["path"]))
+            for r in roots:
+                if r["path"] not in done:
+                    samples.append((f"Radarr '{r['label']}' folder", r["path"]))
+
+    async def sonarr_files():
+        if sonarr.enabled:
+            series, roots = await asyncio.gather(sonarr.get("/series"), libs.roots(sonarr))
+            done = set()
+            for sr in series:
+                root = libs.item_root(sr, roots)
+                if root in done or not (sr.get("statistics") or {}).get("episodeFileCount"):
+                    continue
+                files = await sonarr.get("/episodefile", seriesId=sr["id"])
+                if files:
+                    done.add(root)
+                    samples.append((f"Sonarr '{libs.label(root or '/')}'", files[0]["path"]))
+            for r in roots:
+                if r["path"] not in done:
+                    samples.append((f"Sonarr '{r['label']}' folder", r["path"]))
+
+    async def qbit_files():
+        if qbit.enabled:
+            # Finished downloads only: a torrent that is queued, fetching metadata or just started may have no file
+            # on disk yet, which is not a folder problem. Unfinished ones are used only when nothing has finished,
+            # and only once they have written something.
+            ts = await qbit._json("/torrents/info", filter="completed", sort="completion_on", reverse="true", limit=3)
+            if not ts:
+                ts = [t for t in await qbit._json("/torrents/info", sort="added_on", reverse="true", limit=10)
+                      if (t.get("downloaded") or 0) > 0 or (t.get("progress") or 0) > 0][:3]
+            for t in ts:
+                samples.append(("qBittorrent download", t.get("content_path") or t.get("save_path")))
+            # The folders qBittorrent itself writes to (default, incomplete, per-category).
+            prefs = await qbit._json("/app/preferences")
+            if prefs.get("save_path"):
+                samples.append(("qBittorrent default save folder", prefs["save_path"]))
+            if prefs.get("temp_path_enabled") and prefs.get("temp_path"):
+                samples.append(("qBittorrent incomplete folder", prefs["temp_path"]))
+            cats = await qbit._json("/torrents/categories")
+            for name, c in (cats or {}).items():
+                if c.get("savePath"):
+                    samples.append((f"qBittorrent category '{name}'", c["savePath"]))
+
+    errors = []
+    for name, fn in (("Radarr", radarr_files), ("Sonarr", sonarr_files), ("qBittorrent", qbit_files)):
+        try:
+            await fn()
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {e}")
+    return {**diagnose_paths(samples), "errors": errors}
+
+
+def _real_mounts() -> list[str]:
+    """Folders actually mounted into this container (docker volumes), from /proc/self/mountinfo."""
+    import os
+
+    skip = ("/proc", "/sys", "/dev", "/etc/", "/run", "/tmp")
+    out = []
+    try:
+        with open("/proc/self/mountinfo") as f:
+            for line in f:
+                mp = line.split()[4].replace("\\040", " ")
+                if mp != "/" and not mp.startswith(skip) and mp not in ("/etc", "/config") and os.path.isdir(mp):
+                    out.append(mp)
+    except OSError:
+        pass
+    return sorted(set(out))
+
+
+def diagnose_paths(samples: list[tuple[str, str]]) -> dict:
+    """Explain in plain words why files are (not) visible, and what to change."""
+    import os
+
+    hints: list[str] = []
+    checks = []
+    for source, remote in samples:
+        local = settings.map_path(remote)
+        ok = os.path.exists(local) or os.path.exists(local + ".!qB")
+        why = ""
+        if not ok:
+            # The folder that should be a volume: the mapped destination, or the first path component.
+            top = next(
+                (dst for src, dst in settings.path_mappings
+                 if remote == src or remote.startswith(src.rstrip("/") + "/")),
+                "/" + local.strip("/").split("/")[0],
+            )
+            if not os.path.isdir(top):
+                why = f"{top} is not mounted in the bridge."
+                hints.append(
+                    f"Add a volume line for {top} in docker-compose.yml, e.g.  - /your/real/folder:{top}:ro"
+                )
+            elif not os.access(top, os.R_OK | os.X_OK):
+                why = f"{top} is mounted but the bridge is not allowed to read it."
+                hints.append(f"Make {top} readable (check folder permissions on the server).")
+            elif not os.listdir(top):
+                why = f"{top} is mounted but EMPTY."
+                hints.append(
+                    f"{top} is empty inside the bridge: the LEFT side of its volume line in docker-compose.yml "
+                    f"is not your real folder (Docker silently creates an empty one). Use the same host folder "
+                    f"that your {source.split()[0]} container mounts at {top}. "
+                    f"If that folder is on a USB / network drive, also recreate the bridge after the drive is "
+                    f"mounted (docker compose up -d --force-recreate): containers started before the drive "
+                    f"was mounted only see an empty folder."
+                )
+            else:
+                sample = ", ".join(sorted(os.listdir(top))[:4])
+                why = f"{top} has other content ({sample}…) but not this file."
+                hints.append(
+                    f"{top} is mounted, but it's a different folder than the one {source.split()[0]} uses. "
+                    f"Compare the volume lines of both containers."
+                )
+        checks.append({"source": source, "remote": remote, "local": local, "exists": ok, "why": why})
+
+    # Mappings whose left side matches none of the paths the apps report are mistakes.
+    unused = [f"{src} = {dst}" for src, dst in settings.path_mappings
+              if samples and not any(r == src or r.startswith(src.rstrip("/") + "/") for _, r in samples)]
+    if unused:
+        tops = sorted({"/" + r.strip("/").split("/")[0] for _, r in samples})
+        hints.append(
+            f"These mappings are never used: {'; '.join(unused)}. The left side must be the path AS "
+            f"Radarr/Sonarr/qBittorrent SHOW IT (here: {', '.join(tops)}), not the folder on your server. "
+            f"If you mount your folders at those same paths in docker-compose.yml, just leave the mappings box empty."
+        )
+    mounts = _real_mounts()
+    return {
+        "checks": checks,
+        "hints": list(dict.fromkeys(hints)),
+        "visibleFolders": [
+            {"path": m, "exists": True, "entries": len(os.listdir(m)) if os.access(m, os.R_OK) else -1}
+            for m in mounts
+        ],
+    }
+
+
+# --------------------------------------------------------------------------- seeding safety
+
+# qBittorrent "when ratio/seeding time is reached" action codes
+_QBIT_ACTIONS = {0: "Pause/Stop torrent", 1: "Remove torrent", 2: "Enable super seeding", 3: "Remove torrent and its files"}
+
+
+async def _arr_safety(client: ArrClient, name: str, media_folder: str) -> list[dict]:
+    out = []
+    if not client.enabled:
+        return out
+    mm = await client.get("/config/mediamanagement")
+    out.append({
+        "app": name, "setting": "Media Management → Use Hardlinks instead of Copy",
+        "ok": bool(mm.get("copyUsingHardlinks")),
+        "fix": f"{name} → Settings → Media Management (Show Advanced) → Importing → turn ON 'Use Hardlinks instead of Copy'.",
+    })
+    for dc in await client.get("/downloadclient"):
+        if not dc.get("enable") or dc.get("protocol") != "torrent":
+            continue
+        fields = {f.get("name"): f.get("value") for f in dc.get("fields") or []}
+        if "sequentialOrder" in fields:
+            out.append({
+                "app": name, "setting": f"Download Clients → {dc.get('name')} → Sequential Order (for streaming)",
+                "ok": bool(fields.get("sequentialOrder")) and bool(fields.get("firstAndLast", True)),
+                "fix": f"{name} → Settings → Download Clients → {dc.get('name')} (Show Advanced) → turn ON "
+                       f"'Sequential Order' and 'First and Last First', so new downloads can be streamed "
+                       f"within seconds instead of after most of the file has downloaded.",
+                "warnOnly": True,
+            })
+        removes = bool(dc.get("removeCompletedDownloads"))
+        out.append({
+            "app": name, "setting": f"Download Clients → {dc.get('name')} → Remove Completed",
+            "ok": not removes,
+            "fix": f"{name} → Settings → Download Clients → {dc.get('name')} → turn OFF 'Remove Completed' "
+                   f"(otherwise {name} removes the torrent after import and it stops seeding).",
+        })
+    return out
+
+
+def _same_disk(a: str, b: str) -> bool | None:
+    import os
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return None
+
+
+@app.get("/api/config/safety", dependencies=owner)
+async def seeding_safety():
+    """Check the settings that decide whether downloads stay on disk and keep seeding."""
+    checks: list[dict] = []
+    errors: list[str] = []
+    for client, name, folder in ((radarr, "Radarr", "/movies"), (sonarr, "Sonarr", "/tv")):
+        try:
+            checks += await _arr_safety(client, name, folder)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {e}")
+    if qbit.enabled:
+        try:
+            p = await qbit._json("/app/preferences")
+            act = p.get("max_ratio_act", 0)
+            limited = any(p.get(k) for k in ("max_ratio_enabled", "max_seeding_time_enabled",
+                                             "max_inactive_seeding_time_enabled"))
+            checks.append({
+                "app": "qBittorrent", "setting": "Options → BitTorrent → Seeding limits",
+                "ok": not limited or act in (0, 2),
+                "detail": "no limit" if not limited else f"when reached: {_QBIT_ACTIONS.get(act, act)}",
+                "fix": "qBittorrent → Tools → Options → BitTorrent → Seeding Limits: untick the limits, or set "
+                       "the action to 'Stop torrent' (never 'Remove torrent' / 'Remove torrent and its files').",
+            })
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"qBittorrent: {e}")
+    # Hardlinks only work when downloads and media are on the same disk/filesystem.
+    # Use the real folders: qBittorrent's save path and every Radarr/Sonarr root folder.
+    import os
+    dl_dirs: list[str] = []
+    if qbit.enabled:
+        try:
+            p = await qbit._json("/app/preferences")
+            dl_dirs = [settings.map_path(x) for x in (p.get("save_path"), p.get("temp_path") if p.get("temp_path_enabled") else None) if x]
+        except Exception:  # noqa: BLE001
+            pass
+    if not dl_dirs and os.path.isdir("/downloads"):
+        dl_dirs = ["/downloads"]
+    media_dirs = []
+    for client in (radarr, sonarr):
+        for r in await libs.roots(client):
+            media_dirs.append((r["label"], settings.map_path(r["path"])))
+    for dl in dl_dirs:
+        for label, media in media_dirs:
+            same = _same_disk(dl, media)
+            if same is None:
+                continue
+            checks.append({
+                "app": "Disks", "setting": f"Downloads ({dl}) and {label} ({media}) on the same disk (needed for hardlinks)",
+                "ok": same,
+                "fix": f"{dl} and {media} are on different disks, so hardlinks are impossible: Radarr/Sonarr will COPY "
+                       f"each file (seeding still works, but every title uses double space). Keep downloads and media "
+                       f"on the same disk, inside ONE mount shared by qBittorrent, Radarr and Sonarr.",
+                "warnOnly": True,
+            })
+    return {"checks": checks, "errors": errors}

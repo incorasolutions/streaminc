@@ -1,0 +1,140 @@
+"""Drives the box's screens with remote keys against the fake bridge (run under a virtual display):
+python ui_driver.py <bridge url> <out dir>. Prints a JSON report; exit 0 = every check passed."""
+import json
+import os
+import sys
+import urllib.request
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+os.environ.setdefault("QSG_RENDER_LOOP", "basic")
+
+from PySide6.QtCore import QObject, Qt, QTimer  # noqa: E402
+from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
+from PySide6.QtQuick import QQuickWindow, QSGRendererInterface  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
+URL, OUT = sys.argv[1], sys.argv[2]
+sys.stderr = open(os.path.join(OUT, "log.txt"), "w", buffering=1)
+QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.OpenGL)
+app = QGuiApplication(sys.argv[:1])
+
+from streaminc_tv import player  # noqa: E402,F401
+from streaminc_tv.backend import Backend  # noqa: E402
+from streaminc_tv.bridge import Bridge  # noqa: E402
+from streaminc_tv.relay import Relay  # noqa: E402
+from streaminc_tv.store import Store  # noqa: E402
+
+store = Store()
+store.set(bridgeUrl=URL, apiKey="k")
+bridge = Bridge(store)
+relay = Relay(bridge)
+backend = Backend(bridge, "Test box")
+engine = QQmlApplicationEngine()
+errors = []
+engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
+from streaminc_tv.app import load  # noqa: E402
+win = load(engine, backend)
+nav = win.findChild(QObject, "nav")
+checks = []
+
+
+def page():
+    item = nav.property("currentItem")
+    return item.metaObject().className().split("_")[0] if item else ""
+
+
+def state():
+    return json.load(urllib.request.urlopen(URL + "/_state"))
+
+
+def check(name, ok, info=""):
+    checks.append({"check": name, "ok": bool(ok), "info": str(info)})
+
+
+def shot(name):
+    win.grabWindow().save(os.path.join(OUT, name + ".png"))
+
+
+def key(k, n=1):
+    for _ in range(n):
+        QTest.keyClick(win, k)
+
+
+def var(v):
+    return v.toVariant() if hasattr(v, "toVariant") else v
+
+
+def rows():
+    return var(nav.property("currentItem").property("rows")) or []
+
+
+def video():
+    return win.findChild(QObject, "video")
+
+
+steps = [
+    (2500, lambda: (check("profiles first", page() == "ProfilesPage", page()), shot("01-profiles"))),
+    (0, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                  # Ana (Kids)
+    (1500, lambda: (check("kids home", page() == "HomePage" and backend.profileKids, page()), shot("02-home-kids"))),
+    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 3), key(Qt.Key_Return))),               # Settings
+    (800, lambda: (check("settings", page() == "SettingsPage", page()), shot("03-settings"))),
+    (0, lambda: key(Qt.Key_Return)),                                                         # Profile: switch
+    (800, lambda: (check("switch profile", page() == "ProfilesPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),
+    (600, lambda: (shot("04-pin"), key(Qt.Key_1), key(Qt.Key_2), key(Qt.Key_3), key(Qt.Key_4))),   # PIN for Main
+    (1500, lambda: (check("main after PIN", page() == "HomePage" and not backend.profileKids, backend.profileName), shot("05-home"))),
+    (0, lambda: key(Qt.Key_Return)),                                                         # first row, first item: Wanted (recently added)
+    (1500, lambda: (check("details", page() == "DetailsPage", page()), shot("06-details"))),
+    (0, lambda: key(Qt.Key_Return)),                                                         # Play
+    (3500, lambda: (check("player", page() == "PlayerPage", page()), check("plays", video() and video().property("position") > 0.5, video() and video().property("position")),
+                    check("russian audio picked", '"lang": "rus", "title": "", "codec": "aac", "selected": true' in (video().property("tracks") if video() else ""), video() and video().property("tracks")),
+                    shot("07-player"))),
+    (0, lambda: key(Qt.Key_Up)),
+    (600, lambda: (shot("08-audio-subs"), key(Qt.Key_Right), key(Qt.Key_Up, 3), key(Qt.Key_Down, 5), key(Qt.Key_Return))),   # Find subtitles…
+    (1500, lambda: (shot("09-subtitle-search"), key(Qt.Key_Return))),
+    (1500, lambda: (check("subtitle saved", (state()["saved_sub"] or {}).get("id") == "os:1", state()["saved_sub"]),
+                    check("subtitle track added", '"type": "sub"' in video().property("tracks"), (video().property("tracks"), video()._loaded, video()._subs_waiting)), shot("10-with-subtitle"))),
+    (0, lambda: key(Qt.Key_Escape)),
+    (1500, lambda: (check("back to details", page() == "DetailsPage", page()),
+                    check("progress saved", (state()["watch"]["progress"].get("movie:604") or {}).get("p", {}).get("positionMs", 0) > 1000, state()["watch"]["progress"]),
+                    shot("11-details-resume"))),
+    (0, lambda: key(Qt.Key_Escape)),                                                         # Home
+    (1500, lambda: (check("continue watching row", [r["title"] for r in rows()][:1] == ["Continue watching"], [r["title"] for r in rows()]), shot("12-home-continue"))),
+    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right), key(Qt.Key_Return))),                    # Search
+    (800, lambda: (check("search", page() == "SearchPage", page()), [key(k) for k in (Qt.Key_B, Qt.Key_R, Qt.Key_E, Qt.Key_A, Qt.Key_K)])),
+    (1500, lambda: (shot("13-search"), check("search results", "Breaking Bad" in json.dumps(var(nav.property("currentItem").property("results"))), ""), key(Qt.Key_Down, 6), key(Qt.Key_Right, 5), key(Qt.Key_Return))),
+    (800, lambda: key(Qt.Key_Return)),                                                       # Breaking Bad
+    (1500, lambda: (check("series", page() == "DetailsPage", page()), key(Qt.Key_Down, 2), shot("14-series"))),
+    (0, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Return))),                                   # Episode 3: not on the server → Download & play
+    (2500, lambda: (check("episode download started", "episode:1003" in state()["auto"], state()["auto"]), shot("15-waiting"))),
+    (0, lambda: (key(Qt.Key_Escape), key(Qt.Key_Escape))),
+    (1000, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 2), key(Qt.Key_Return))),               # Live TV
+    (1500, lambda: (check("live", page() == "LivePage", page()), shot("16-live"), key(Qt.Key_Return))),
+    (3000, lambda: (check("live player", page() == "LivePlayerPage", page()), check("live plays", video() and video().property("position") > 0.3, video() and video().property("position")),
+                    shot("17-live-player"), key(Qt.Key_Down))),
+    (2500, lambda: (check("channel down", backend.setting("liveChannel") == "c2", backend.setting("liveChannel")), key(Qt.Key_Escape), key(Qt.Key_Escape))),
+    (800, lambda: app.quit()),
+]
+
+
+def run(i=0):
+    if i >= len(steps):
+        return
+    delay, fn = steps[i]
+
+    def go():
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            check(f"step {i}", False, repr(e))
+        run(i + 1)
+    QTimer.singleShot(delay, go)
+
+
+run()
+QTimer.singleShot(90000, app.quit)
+app.exec()
+relay.stop()
+report = {"checks": checks, "qmlWarnings": errors}
+print(json.dumps(report, indent=1))
+sys.exit(0 if checks and all(c["ok"] for c in checks) and len(checks) >= 20 else 1)

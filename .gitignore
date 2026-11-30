@@ -1,0 +1,20 @@
+**/build/
+**/.gradle/
+android/local.properties
+**/__pycache__/
+**/.pytest_cache/
+*.iml
+.idea/
+bridge/config/
+Streaminc-windows.zip
+Streaminc-Setup.exe
+bridge/docker-compose.override.yml
+Streaminc-Setup.zip
+Streaminc-linux.zip
+
+# Built apps are published on the Releases page, not in the repository
+*.apk
+*.deb
+Streaminc-*.zip
+streaminc-source.zip
+patches/

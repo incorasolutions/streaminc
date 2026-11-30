@@ -1,0 +1,15 @@
+#!/bin/sh
+# Installs a streaminc update the app downloaded from the bridge (checked there with SHA-256).
+# Allowed for the streaminc user through sudo (only this script, no arguments). Debian's apt does the install,
+# so the system's own packages and security updates stay as they are.
+set -eu
+SRC=/var/lib/streaminc/update/streaminc-tv.deb
+DST=/var/cache/streaminc-tv/update.deb
+[ "$#" -eq 0 ] || exit 2
+mkdir -p /var/cache/streaminc-tv
+chmod 700 /var/cache/streaminc-tv
+cp -- "$SRC" "$DST"                          # a root-owned copy: what is checked is what is installed
+[ "$(dpkg-deb -f "$DST" Package)" = "streaminc-tv" ] || { echo "not a streaminc-tv package" >&2; exit 3; }
+# The install restarts streaminc: it runs outside this service.
+systemd-run --unit="streaminc-tv-update-$(date +%s)" --collect --quiet \
+  /bin/sh -c "DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confold $DST"
