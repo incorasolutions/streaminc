@@ -5,15 +5,20 @@ import sys
 
 import mpv
 
-opts, files = {}, []
+opts, files, script_opts = {}, [], []
 for a in sys.argv[1:]:
     if a.startswith("--"):
         k, _, v = a[2:].partition("=")
+        if k == "script-opts-append":            # several, like mpv: all of them count
+            script_opts.append(v)
+            continue
         opts[k.replace("-", "_")] = v if _ else "yes"
     else:
         files.append(a)
 for k in ("no_terminal",):
     opts.pop(k, None)
+if script_opts:
+    opts["script_opts"] = ",".join(script_opts)
 if "scripts_append" in opts:                 # the mpv program's list option; libmpv takes the plain list
     opts["scripts"] = opts.pop("scripts_append")
 if os.environ.get("STREAMINC_MPV_AO"):

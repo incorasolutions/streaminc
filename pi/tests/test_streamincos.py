@@ -73,6 +73,8 @@ def test_setup_changes_backs_up_and_repeats_safely(tmp_path):
     assert "Debian-Security" in upg and 'Automatic-Reboot-Time "04:00"' in upg
     assert "RUN: systemctl enable streaminc-tv.service" in out and "full-upgrade" in out
     assert "RUN: systemctl set-default multi-user.target" in out
+    assert "RUN: plymouth-set-default-theme -R streaminc" in out and "install -y -q plymouth" in out   # boot logo
+    assert " splash" in cmd and "plymouth.ignore-serial-consoles" in cmd
     assert (root / "var/lib/streaminc/streamincos-setup").exists()
     # again: nothing new, the first backups stay the originals
     before = {f: (root / f).read_text() for f in ("boot/firmware/cmdline.txt", "boot/firmware/config.txt", "etc/fstab")}

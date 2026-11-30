@@ -9,6 +9,17 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.42.0 (2026-11-30): subtitle background, the streaminc boot logo, updates through the bridge again (Pi)
+
+- **Subtitle background and size** in the player's **⚙**: Outline, Shadow, **Dark box** or **Black box** behind
+  the subtitles, and Small / Medium / Large / Huge. Remembered on the box for every movie, episode and channel.
+- **The streaminc logo while the box starts** (a Plymouth boot theme in the app's colours): `sudo streamincos setup`
+  installs and turns it on; streaminc takes over the screen right after it.
+- **Updating through the bridge again**: the bridge's update zip now carries the newest Pi package; after the bridge
+  is updated, the box offers it in Settings → Update. Settings also says what the bridge offers when there's
+  nothing newer (or that the bridge needs updating).
+- Only the Pi package and the bridge's app folder change; the other apps and the bridge program stay 0.40.1.
+
 ## v0.41.0 (2026-11-30): streamincOS phase 2: one command makes a Pi a streaminc box (Pi only)
 
 - **`sudo streamincos setup`** (comes with the Pi package): on Raspberry Pi OS Lite 64-bit (Debian 13), it

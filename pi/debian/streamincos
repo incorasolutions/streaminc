@@ -6,6 +6,7 @@
 #   streamincos logs            streaminc's log (last 100 lines)
 #   sudo streamincos update     system + security updates now (they also run by themselves every night)
 #   sudo streamincos restart    restart streaminc on the TV
+#   (setup also shows the streaminc logo while the box starts: a Plymouth theme)
 #
 # Nothing in your bridge or your media is touched. Backups: <file>.before-streamincos next to each changed file.
 set -euo pipefail
@@ -119,6 +120,13 @@ CONF
   cmdline_add "vt.global_cursor_default=0"
   cmdline_add "consoleblank=0"
   run systemctl set-default multi-user.target
+
+  say "The streaminc logo while the box starts"
+  run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q plymouth
+  run plymouth-set-default-theme -R streaminc        # -R: also puts it in the early boot image (initramfs)
+  cmdline_add "splash"
+  cmdline_add "plymouth.ignore-serial-consoles"
+  ok "boot logo on"
   if [ -z "$ROOT" ] && systemctl is-enabled -q display-manager.service 2>/dev/null; then
     run systemctl disable display-manager.service
     warn "the desktop no longer starts at boot (sudo systemctl enable display-manager to bring it back)"

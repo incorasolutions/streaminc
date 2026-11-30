@@ -33,6 +33,11 @@ def full_volume() -> None:
         pass
 
 
+def prefs_folder() -> str:
+    from .store import folder
+    return folder()
+
+
 def _mpv_command() -> list[str]:
     """The mpv program (STREAMINC_MPV may give another command, e.g. in tests)."""
     if os.environ.get("STREAMINC_MPV"):
@@ -88,7 +93,9 @@ class Player(QObject):
                 "--sub-auto=no", "--audio-display=no", "--screenshot-template=", "--save-position-on-quit=no",
                 "--osd-duration=2500", "--osd-font-size=40", "--osd-on-seek=no",
                 # streaminc's overlay and menus for the remote (mpv's own controls need a mouse)
-                "--osc=no", f"--scripts-append={os.path.join(HERE, 'mpv', 'streaminc.lua')}"]
+                "--osc=no", f"--scripts-append={os.path.join(HERE, 'mpv', 'streaminc.lua')}",
+                # subtitle background and size chosen in the player (⚙), kept on the box
+                f"--script-opts-append=streaminc-prefs={os.path.join(prefs_folder(), 'player.json')}"]
 
     def _launch(self, args: list[str]) -> None:
         self.stop()
@@ -122,7 +129,7 @@ class Player(QObject):
         try:
             with open(info, "w", encoding="utf-8") as f:
                 f.write(info_json or "{}")
-            args.append(f"--script-opts=streaminc-info={info}")
+            args.append(f"--script-opts-append=streaminc-info={info}")
         except OSError:
             pass
         args += [f"--force-media-title={title}"]
@@ -150,7 +157,7 @@ class Player(QObject):
         args = self._common(ipc, os.path.join(HERE, "mpv", "live.conf"), hwdec or "no")
         args += [f"--playlist={playlist}", f"--playlist-start={max(0, index)}", "--loop-playlist=inf",
                  f"--video-aspect-override={'16:9' if aspect != 'fit' else 'no'}", "--cache-secs=4",
-                 "--script-opts=streaminc-live=yes"]
+                 "--script-opts-append=streaminc-live=yes"]
         self._pending_subs = []
         self._launch(args)
 

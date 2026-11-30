@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=streaminc
+Description=The streaminc logo while the TV box starts
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/streaminc
+ScriptFile=/usr/share/plymouth/themes/streaminc/streaminc.script

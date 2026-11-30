@@ -6,6 +6,8 @@ Wants=network-online.target
 # streaminc takes the TV screen (tty1) instead of the text login.
 Conflicts=getty@tty1.service
 After=getty@tty1.service
+# the boot logo (Plymouth) hands the screen over to streaminc
+After=plymouth-quit-wait.service
 
 [Service]
 User=streaminc

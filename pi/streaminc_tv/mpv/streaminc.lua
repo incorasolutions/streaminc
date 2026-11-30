@@ -24,6 +24,47 @@ do
     end
 end
 
+-- the player's own preferences (subtitle background and size), kept on the box for every video
+local prefs_path = mp.get_opt("streaminc-prefs")
+local prefs = {}
+if prefs_path and prefs_path ~= "" then
+    local f = io.open(prefs_path, "r")
+    if f then prefs = utils.parse_json(f:read("*a")) or {}; f:close() end
+end
+local function save_prefs()
+    if not prefs_path or prefs_path == "" then return end
+    local json = utils.format_json(prefs)       -- (format_json also returns an error value: only the text is written)
+    local f = io.open(prefs_path, "w")
+    if f and json then f:write(json); f:close() end
+end
+
+local SUB_BACKS = {
+    {"Outline", "outline"}, {"Shadow", "shadow"}, {"Dark box", "dark"}, {"Black box", "black"},
+}
+local SUB_SIZES = {{"Small", 44}, {"Medium", 55}, {"Large", 66}, {"Huge", 80}}
+
+local function apply_sub_style()
+    local back = prefs.subBack or "outline"
+    -- (older mpv without sub-border-style: the box is skipped, the rest still applies)
+    if back == "dark" or back == "black" then
+        mp.set_property("sub-border-style", "background-box")
+        mp.set_property("sub-back-color", back == "dark" and "#A0000000" or "#FF000000")
+        mp.set_property("sub-ass-override", "force")      -- the box for styled (ASS) subtitles too
+    else
+        mp.set_property("sub-border-style", "outline-and-shadow")
+        mp.set_property("sub-ass-override", "yes")
+        mp.set_property_number("sub-border-size", back == "shadow" and 1.5 or 3)
+        mp.set_property_number("sub-shadow-offset", back == "shadow" and 2.5 or 0)
+    end
+    mp.set_property_number("sub-font-size", tonumber(prefs.subSize) or 55)
+end
+apply_sub_style()
+
+local function label_of(list, value)
+    for _, v in ipairs(list) do if v[2] == value then return v[1] end end
+    return list[1][1]
+end
+
 local osd = {open = false, row = "controls", pos = 2, panel = nil}   -- panel: "info" while the overview shows
 local CONTROLS = {"back10", "play", "fwd10", "cc", "audio", "gear"}
 
@@ -367,6 +408,12 @@ local function gear_menu()
             for d = -30, 30, 5 do table.insert(vals, {string.format("%+.1f s", d / 10), d / 10}) end
             choice_menu("Subtitle sync (later +, earlier −)", vals, math.floor(delay * 2 + 0.5) / 2,
                         function(v) mp.set_property_number("sub-delay", v) end) end},
+        {label = "Subtitle background     " .. label_of(SUB_BACKS, prefs.subBack or "outline"), action = function()
+            choice_menu("Subtitle background", SUB_BACKS, prefs.subBack or "outline",
+                        function(v) prefs.subBack = v; apply_sub_style(); save_prefs() end) end},
+        {label = "Subtitle size     " .. label_of(SUB_SIZES, tonumber(prefs.subSize) or 55), action = function()
+            choice_menu("Subtitle size", SUB_SIZES, tonumber(prefs.subSize) or 55,
+                        function(v) prefs.subSize = v; apply_sub_style(); save_prefs() end) end},
         {label = "Stats for nerds", action = function() mp.command("script-binding stats/display-stats-toggle") end},
     })
 end

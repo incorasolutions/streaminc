@@ -44,6 +44,13 @@ FocusScope {
             text: "Hardware video decoding: " + (on ? "on" : "off (the processor plays up to 1080p)")
             onClicked: { api.setSetting("hwdec", on ? "no" : "on"); on = !on }
         }
+        Text {
+            visible: !!page.update && !page.update.available
+            text: !page.update ? "" : (page.update.version ? (page.update.newer ? "The bridge has " + page.update.version + " (it can't be installed from here: run sudo apt install on the box)"
+                                                                               : "Up to date: the bridge offers " + page.update.version + ", this box has " + api.version)
+                                                           : "The bridge has no streaminc box package yet: update the bridge with the newest streaminc-source.zip")
+            color: Theme.muted; font.pixelSize: 24; width: 1500; wrapMode: Text.Wrap
+        }
         Btn { text: "Reconnect"; onClicked: app.start() }
         Btn {
             text: page.confirmForget ? "Press OK again to unpair this box" : "Unpair this box"

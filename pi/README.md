@@ -25,7 +25,9 @@ of it while a video plays (the way Pi media players play video).
   to 1080p on a Pi 5; Settings → Hardware video decoding uses the Pi's decoder).
 - **Live TV:** channels with now / next, CH+/CH− and the number keys, 16:9 picture by default (per channel:
   16:9, Zoom, As broadcast).
-- **Updates** come from your bridge (Settings → Update), installed by apt.
+- **Updates** come from your bridge (Settings → Update), installed by apt: update the bridge with the newest
+  `streaminc-source.zip` (or let it fetch apps from GitHub Releases), and the box offers the new version.
+- Subtitle background (Dark box, Black box…) and size: the player's ⚙ menu.
 
 ## Install (Raspberry Pi OS Lite 64-bit, "trixie", or Debian 13+)
 
@@ -58,7 +60,8 @@ Safe to run again; every file it changes is backed up next to it (`*.before-stre
 - **quiet boot** like LibreELEC: no rainbow screen, no boot text or cursor; the screen at 1080p and 512 MB video memory;
 - on an SD card, keeps the system log in memory (less wear; on an SSD/NVMe HAT it stays on disk), and turns on the
   Pi's **watchdog** (a hung Pi restarts by itself);
-- makes the Pi boot straight into streaminc (a desktop, if any, no longer starts at boot).
+- shows the **streaminc logo** while the box starts, then boots straight into streaminc (a desktop, if any, no
+  longer starts at boot).
 
 Then `sudo reboot`. Everyday: `streamincos status`, `streamincos logs`, `sudo streamincos update`,
 `sudo streamincos restart`. A fully read-only system comes with the ready-made image (phase 3), which can give your
