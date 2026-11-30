@@ -132,10 +132,13 @@ Run it on the server, or with Docker, mounting the **common parent folder once**
 separate volume mounts, even on the same disk):
 
 ```bash
-docker run --rm -it -v /mnt:/mnt -v "$PWD/tools:/tools:ro" python:3.13-slim \
-  python /tools/dedupe_hardlinks.py --downloads /mnt/dl.backup/downloads \
-  --library /mnt/movies --library "/mnt/kids movies" --library /mnt/series --library "/mnt/kids series"
+docker run --rm -it -v /mnt/media:/mnt/media -v "$PWD/tools:/tools:ro" python:3.13-slim \
+  python /tools/dedupe_hardlinks.py --downloads /mnt/media/downloads \
+  --library /mnt/media/movies --library /mnt/media/series
 ```
+
+Use your own folders: `/mnt/media` is the common parent of your downloads and libraries, and each library
+folder gets its own `--library` (e.g. `--library "/mnt/media/kids movies"`). Quote paths that contain spaces.
 
 Read the summary, then run the same command with `--apply` at the end.
 

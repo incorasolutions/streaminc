@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Streaminc bridge: install or update in one go.
 #
-#   bash /mnt/share/streaminc/update-streaminc.sh
+#   bash /path/to/update-streaminc.sh        (with the new streaminc-source.zip in the same folder)
+#
+# Other places: ZIP=/where/streaminc-source.zip DEST=/where/streaminc/lives bash update-streaminc.sh
 #
 # 1. copies the new streaminc-source.zip to the docker folder
 # 2. unpacks it: replaces the program code only; your settings (bridge/config/) and your
@@ -12,7 +14,8 @@
 # Nothing in your media folders is touched.
 set -euo pipefail
 
-ZIP="${ZIP:-/mnt/share/streaminc/streaminc-source.zip}"   # where the new zip is
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ZIP="${ZIP:-$HERE/streaminc-source.zip}"                   # the new zip: next to this script
 DEST="${DEST:-/mnt/docker/streaminc}"                      # where Streaminc lives
 BRIDGE="$DEST/streaminc/bridge"
 
@@ -23,7 +26,7 @@ VOLUMES=(
   "/mnt/media/movies:/movies:ro"
   "/mnt/media/series:/tv:ro"
   "/mnt/media/kids_movies:/kmovies:ro"
-  "/mnt/kids_series:/kids:ro"
+  "/mnt/media/kids_series:/kids:ro"
 )
 
 say() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
