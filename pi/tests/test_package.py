@@ -49,7 +49,8 @@ def test_package_contents(tmp_path):
               "./usr/lib/streaminc-tv/streaminc_tv/mpv/live.conf", "./usr/lib/streaminc-tv/streaminc_tv/mpv/streaminc.lua",
               "./usr/lib/systemd/system/streaminc-tv.service", "./usr/share/streaminc-tv/cec-keymap.toml",
               "./usr/lib/streaminc-tv/install-update", "./etc/sudoers.d/streaminc-tv", "./usr/lib/udev/rules.d/71-streaminc-cec.rules", "./usr/sbin/streamincos",
-              "./usr/share/plymouth/themes/streaminc/streaminc.plymouth", "./usr/share/plymouth/themes/streaminc/logo.png"):
+              "./usr/share/plymouth/themes/streaminc/streaminc.plymouth", "./usr/share/plymouth/themes/streaminc/logo.png",
+              "./usr/share/icons/streaminc-blank/cursors/default", "./usr/share/icons/streaminc-blank/index.theme"):
         assert f in files, f
     assert "__pycache__" not in files and "tests/" not in files
     assert "-r--r----- root/root" in [l for l in files.splitlines() if "sudoers.d/streaminc-tv" in l][0]
@@ -85,3 +86,19 @@ def test_boot_logo_stays_until_streaminc():
     assert "Before=plymouth-quit.service plymouth-quit-wait.service" in svc and "After=plymouth-quit-wait" not in svc
     pre = [l for l in svc.splitlines() if l.startswith("ExecStartPre=")]
     assert pre == ["ExecStartPre=+/usr/lib/streaminc-tv/cec-setup", "ExecStartPre=-+/usr/bin/plymouth quit --retain-splash"]
+
+
+def test_no_mouse_pointer_on_the_tv(tmp_path):
+    """A pointer stayed in the middle of the screen after every reboot: an invisible pointer theme for cage."""
+    import struct
+    subprocess.run(["python3", os.path.join(D, "make-blank-cursor.py"), str(tmp_path / "t")], check=True)
+    data = (tmp_path / "t" / "cursors" / "default").read_bytes()
+    magic, hsize, version, ntoc = struct.unpack("<4sIII", data[:16])
+    assert magic == b"Xcur" and ntoc == 1
+    ctype, size, pos = struct.unpack("<III", data[16:28])
+    w, h = struct.unpack("<II", data[pos + 16:pos + 24])
+    assert (w, h) == (1, 1) and struct.unpack("<I", data[pos + 36:pos + 40])[0] == 0       # 1×1, fully transparent
+    assert (tmp_path / "t" / "cursors" / "left_ptr").exists() and (tmp_path / "t" / "index.theme").exists()
+    svc = open(os.path.join(D, "streaminc-tv.service")).read()
+    assert "Environment=XCURSOR_THEME=streaminc-blank" in svc
+    assert "setOverrideCursor(QCursor(_Qt.BlankCursor))" in open(os.path.join(PI, "streaminc_tv", "app.py")).read()

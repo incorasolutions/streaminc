@@ -9,6 +9,13 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.43.2 (2026-11-30): no mouse pointer on the TV (Pi)
+
+- **Pi**: a mouse pointer sat in the middle of the screen after every reboot. The display server now uses an
+  invisible pointer, and streaminc hides the pointer over its own screens on the box. A plugged-in mouse still
+  works, you just don't see the pointer. Running streaminc in a window on a desktop keeps the normal pointer.
+- Only the Pi package and the bridge's app folder change; the other apps and the bridge program stay 0.40.1.
+
 ## v0.43.1 (2026-11-30): the box menu keeps ↑/↓; the boot logo stays until streaminc (Pi)
 
 - **Pi**: in the top-right menu (Switch profile, Restart, Turn off) ↓ went down to the movies instead of moving in

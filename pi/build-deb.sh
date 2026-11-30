@@ -29,6 +29,7 @@ install -m 644 "$D/cec-keymap.toml" "$R/usr/share/streaminc-tv/cec-keymap.toml"
 install -m 755 "$D/cec-setup" "$R/usr/lib/streaminc-tv/cec-setup"
 install -m 755 "$D/install-update" "$R/usr/lib/streaminc-tv/install-update"
 mkdir -p "$R/usr/sbin" "$R/usr/share/plymouth/themes/streaminc"
+python3 "$D/make-blank-cursor.py" "$R/usr/share/icons/streaminc-blank"      # no mouse pointer on the TV
 install -m 644 "$D/plymouth/streaminc.plymouth" "$D/plymouth/streaminc.script" "$D/plymouth/logo.png" "$R/usr/share/plymouth/themes/streaminc/"
 install -m 755 "$D/streamincos" "$R/usr/sbin/streamincos"
 install -m 440 "$D/sudoers" "$R/etc/sudoers.d/streaminc-tv"

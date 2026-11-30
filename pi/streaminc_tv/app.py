@@ -89,7 +89,10 @@ def main(argv: list[str] | None = None) -> int:
     app = QGuiApplication(sys.argv[:1])
     app.setApplicationName("streaminc")
     app.setOrganizationName("streaminc")
-    from PySide6.QtGui import QFont
+    from PySide6.QtGui import QCursor, QFont
+    if not args.window:                       # on the TV: no mouse pointer over streaminc
+        from PySide6.QtCore import Qt as _Qt
+        app.setOverrideCursor(QCursor(_Qt.BlankCursor))
     font = QFont("Inter")                     # falls back to the system font when Inter isn't installed
     font.setStyleHint(QFont.SansSerif)
     app.setFont(font)
