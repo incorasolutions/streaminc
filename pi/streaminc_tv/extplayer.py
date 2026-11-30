@@ -21,6 +21,18 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def full_volume() -> None:
+    """PipeWire starts a new sound output at 40%: streaminc's (the TV's volume does the rest). Best effort."""
+    wpctl = shutil.which("wpctl")
+    if not wpctl:
+        return
+    try:
+        subprocess.run([wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0"], timeout=3,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def _mpv_command() -> list[str]:
     """The mpv program (STREAMINC_MPV may give another command, e.g. in tests)."""
     if os.environ.get("STREAMINC_MPV"):
@@ -32,7 +44,7 @@ class Player(QObject):
     """One mpv at a time. finished(reason, position, duration): reason 'eof' (the end), 'quit' (Back / stopped),
     'error' (couldn't play)."""
     finished = Signal(str, float, float)
-    asked = Signal(str)            # a key in mpv asked streaminc for something ("subtitles")
+    asked = Signal(str, str)       # mpv asked streaminc for something: ("subtitles", ""), ("pick", subtitle id)
     changed = Signal()
     _ipc_event = Signal(str)
 
@@ -72,7 +84,7 @@ class Player(QObject):
                 "--vo=gpu,", "--gpu-api=opengl", "--scale=bilinear", "--dscale=bilinear", "--cscale=bilinear",
                 "--dither=no", "--correct-downscaling=no", "--linear-downscaling=no", "--sigmoid-upscaling=no",
                 "--deband=no", "--vd-lavc-threads=4", "--framedrop=vo",
-                f"--hwdec={hwdec}", "--cache=yes", "--demuxer-max-bytes=150MiB", "--network-timeout=60",
+                f"--hwdec={hwdec}", "--cache=yes", "--volume=100", "--demuxer-max-bytes=150MiB", "--network-timeout=60",
                 "--sub-auto=no", "--audio-display=no", "--screenshot-template=", "--save-position-on-quit=no",
                 "--osd-duration=2500", "--osd-font-size=40", "--osd-on-seek=no",
                 # streaminc's overlay and menus for the remote (mpv's own controls need a mouse)
@@ -86,6 +98,7 @@ class Player(QObject):
         self._playlist_pos = -1
         self._gen += 1
         gen = self._gen
+        full_volume()
         env = dict(os.environ)
         env.pop("QT_QPA_PLATFORM", None)
         try:
@@ -99,11 +112,19 @@ class Player(QObject):
         threading.Thread(target=self._reader, args=(proc, ipc, gen), daemon=True).start()
         self.changed.emit()
 
-    @Slot(str, float, str, str, str, str, str)
-    def playFile(self, url: str, start: float, title: str, alang: str, slang: str, subs_json: str, hwdec: str):
+    @Slot(str, float, str, str, str, str, str, str)
+    def playFile(self, url: str, start: float, title: str, alang: str, slang: str, subs_json: str, hwdec: str,
+                 info_json: str = "{}"):
         """A movie or an episode. subs_json: [[url, title, lang], ...] added (and the first selected) once it opens."""
         ipc = os.path.join(self.folder, f"mpv-{secrets.token_hex(4)}.sock")
         args = self._common(ipc, os.path.join(HERE, "mpv", "movie.conf"), hwdec or "no")
+        info = os.path.join(self.folder, "streaminc-info.json")   # year and overview for the bar's Info
+        try:
+            with open(info, "w", encoding="utf-8") as f:
+                f.write(info_json or "{}")
+            args.append(f"--script-opts=streaminc-info={info}")
+        except OSError:
+            pass
         args += [f"--force-media-title={title}"]
         if start > 1:
             args.append(f"--start={start:.1f}")
@@ -233,7 +254,7 @@ class Player(QObject):
         elif name == "client-message":
             args = ev.get("args") or []
             if len(args) >= 2 and args[0] == "streaminc":
-                self.asked.emit(str(args[1]))
+                self.asked.emit(str(args[1]), str(args[2]) if len(args) > 2 else "")
         elif name == "end-file":
             r = ev.get("reason") or ""
             if r in ("eof", "error", "quit", "stop") and not self._end_reason:

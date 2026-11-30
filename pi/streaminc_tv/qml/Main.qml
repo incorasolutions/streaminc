@@ -47,7 +47,7 @@ Window {
             else push("DetailsPage.qml", { kind: "movie", tmdbId: item.tmdbId || item.id || 0 })
         }
         /** target: {kind, id, title, poster, parentTvdbId, root}; start in seconds. */
-        function play(target, start) { push("PlayerPage.qml", { target: target, start: start || 0 }) }
+        function play(target, start, extra) { push("PlayerPage.qml", { target: target, start: start || 0, extra: extra || ({}) }) }
 
         function progressOf(kind, id) {
             var e = watchDoc.progress ? watchDoc.progress[kind + ":" + id] : null

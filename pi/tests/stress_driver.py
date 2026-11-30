@@ -43,7 +43,7 @@ def page():
 
 steps = []
 for n in range(8):
-    steps += [(1200, lambda: app_item.play({"kind": "movie", "id": 603, "title": "Stress"}, 0)),
+    steps += [(1200, lambda: app_item.play({"kind": "movie", "id": 603, "title": "Stress"}, 0, {})),
               (4500, lambda: played.append(video.property("position"))),
               (0, lambda: win.resize(1280 + 64 * len(played) % 400, 720)),
               (600, lambda: QTest.keyClick(win, Qt.Key_Escape))]

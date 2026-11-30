@@ -1,15 +1,31 @@
--- streaminc inside mpv: an overlay made for a TV remote (no mouse).
---  * the info bar (title, progress, time): on any key, stays while paused, fades 4 s after playback goes on
---  * ↑ audio menu, ↓ subtitles menu (Off, the tracks, "Find more subtitles…"): ↑/↓ move, OK choose, Back close
--- streaminc's keys (movie.conf) call: script-binding streaminc/ok, /info, /audio, /subs
+-- streaminc inside mpv: the player's bar and menus, made for a TV remote (no mouse).
+--
+-- Movies and episodes: OK shows the bar (year, title, progress, time, ↺10 ▶ ↻10 · CC Audio ⚙ · Info Chapters).
+-- In the bar ←/→ move, OK presses, ↓/↑ switch between the controls and Info/Chapters, Back hides it.
+-- Without the bar ←/→ jump 10 s and show it briefly. Menus: ↑/↓ move, OK choose, Back close.
+-- Live TV keeps a simple bar (channel, OK = channel list, ← audio, → subtitles).
 local mp = require "mp"
 local assdraw = require "mp.assdraw"
+local utils = require "mp.utils"
 
 local info = mp.create_osd_overlay("ass-events")
 local menu = mp.create_osd_overlay("ass-events")
 local hide_timer = nil
 local menu_state = nil          -- {title=, items={{label=, action=fn, current=bool}}, pos=}
 local live = mp.get_opt("streaminc-live") == "yes"
+
+-- what streaminc knows about the title (year, overview), in a small JSON file
+local meta = {}
+do
+    local path = mp.get_opt("streaminc-info")
+    if path and path ~= "" then
+        local f = io.open(path, "r")
+        if f then meta = utils.parse_json(f:read("*a")) or {}; f:close() end
+    end
+end
+
+local osd = {open = false, row = "controls", pos = 2, panel = nil}   -- panel: "info" while the overview shows
+local CONTROLS = {"back10", "play", "fwd10", "cc", "audio", "gear"}
 
 local function fmt(t)
     if not t or t < 0 then return "0:00" end
@@ -29,61 +45,132 @@ local function screen()
     return w, h
 end
 
-local function draw_info()
-    local w, h = screen()
-    local s = h / 1080
+local function tabs()
+    local t = {"info"}
+    if #(mp.get_property_native("chapter-list", {}) or {}) > 0 then table.insert(t, "chapters") end
+    return t
+end
+
+local function wrap(text, width)
+    local lines, line = {}, ""
+    for word in tostring(text or ""):gmatch("%S+") do
+        if #line + #word + 1 > width then table.insert(lines, line); line = word
+        else line = (line == "" and word) or (line .. " " .. word) end
+    end
+    if line ~= "" then table.insert(lines, line) end
+    return lines
+end
+
+-- one piece of text: x, y, alignment (7 top-left, 1 bottom-left, 3 bottom-right, 5 centre), size, colour (BGR)
+local function text(a, s, x, y, an, size, col, str, bold)
+    a:new_event(); a:pos(x, y); a:an(an)
+    a:append(string.format("{\\fs%d\\bord0\\shad0\\1c&H%s&%s}", math.floor(size * s), col, bold and "\\b1" or ""))
+    a:append(str)
+end
+
+local function box(a, x0, y0, x1, y1, col, alpha, r)
+    a:new_event(); a:pos(0, 0)
+    a:append(string.format("{\\bord0\\shad0\\1c&H%s&\\1a&H%s&}", col, alpha or "00"))
+    a:draw_start()
+    if r then a:round_rect_cw(x0, y0, x1, y1, r) else a:rect_cw(x0, y0, x1, y1) end
+    a:draw_stop()
+end
+
+local WHITE, SOFT, MUTED, DARK = "FFFFFF", "E6E6E6", "A0A0A0", "101010"
+
+local function draw_movie(a, w, h, s)
     local pos = mp.get_property_number("time-pos", 0)
     local dur = mp.get_property_number("duration", 0)
     local paused = mp.get_property_bool("pause", false)
-    local a = assdraw.ass_new()
-    -- a dark band at the bottom
-    a:new_event(); a:pos(0, 0); a:append("{\\bord0\\shad0\\1c&H000000&\\1a&H50&}")
-    a:draw_start(); a:rect_cw(0, h - 230 * s, w, h); a:draw_stop()
-    -- title
-    a:new_event(); a:pos(72 * s, h - 200 * s); a:an(7)
-    a:append(string.format("{\\fs%d\\bord0\\shad0\\1c&HF9EEE9&\\b1}", math.floor(44 * s)))
-    a:append(esc(mp.get_property("media-title", "")))
-    if not live and dur > 0 then
-        local x0, x1, y = 72 * s, w - 72 * s, h - 110 * s
-        a:new_event(); a:pos(0, 0); a:append("{\\bord0\\shad0\\1c&H808080&\\1a&H60&}")
-        a:draw_start(); a:rect_cw(x0, y, x1, y + 10 * s); a:draw_stop()
-        a:new_event(); a:pos(0, 0); a:append("{\\bord0\\shad0\\1c&HFFB48D&}")
-        a:draw_start(); a:rect_cw(x0, y, x0 + (x1 - x0) * math.min(1, pos / dur), y + 10 * s); a:draw_stop()
-        a:new_event(); a:pos(72 * s, h - 75 * s); a:an(7)
-        a:append(string.format("{\\fs%d\\bord0\\shad0\\1c&HE6D0C6&}", math.floor(32 * s)))
-        a:append(fmt(pos) .. (paused and "     ❚❚  paused" or ""))
-        a:new_event(); a:pos(w - 72 * s, h - 75 * s); a:an(9)
-        a:append(string.format("{\\fs%d\\bord0\\shad0\\1c&HC09C8E&}", math.floor(30 * s)))
-        a:append("−" .. fmt(dur - pos) .. "    ↑ audio   ↓ subtitles")
-    else
-        a:new_event(); a:pos(72 * s, h - 110 * s); a:an(7)
-        a:append(string.format("{\\fs%d\\bord0\\shad0\\1c&HC09C8E&}", math.floor(30 * s)))
-        a:append((paused and "❚❚  paused    " or "") .. "OK channels   ← audio   → subtitles   Menu picture")
+    local speed = mp.get_property_number("speed", 1)
+    local L, R = 56 * s, w - 56 * s
+    -- shade the bottom of the picture (two steps, like a gradient)
+    box(a, 0, h - 360 * s, w, h - 250 * s, "000000", "A0")
+    box(a, 0, h - 250 * s, w, h, "000000", "50")
+    if osd.panel == "info" and meta.overview and meta.overview ~= "" then
+        local lines = wrap(meta.overview, 95)
+        local top = h - 300 * s - (#lines * 36 + 40) * s
+        box(a, L - 20 * s, top - 20 * s, math.min(R, L + 1500 * s), h - 290 * s, "000000", "40", 16 * s)
+        for i, l in ipairs(lines) do text(a, s, L, top + (i - 1) * 36 * s, 7, 28, SOFT, esc(l)) end
     end
+    if meta.year and meta.year ~= "" then text(a, s, L, h - 290 * s, 1, 24, MUTED, esc(meta.year)) end
+    text(a, s, L, h - 238 * s, 1, 46, WHITE, esc(mp.get_property("media-title", "")), true)
+    -- the progress line with its knob
+    local y = h - 205 * s
+    box(a, L, y - 2 * s, R, y + 2 * s, "808080", "40")
+    local frac = (dur > 0) and math.min(1, pos / dur) or 0
+    local kx = L + (R - L) * frac
+    box(a, L, y - 3 * s, kx, y + 3 * s, WHITE)
+    box(a, kx - 11 * s, y - 11 * s, kx + 11 * s, y + 11 * s, WHITE, "00", 11 * s)
+    text(a, s, L, h - 160 * s, 1, 26, SOFT, fmt(pos))
+    local left = (dur > pos) and (dur - pos) / speed or 0
+    text(a, s, R, h - 160 * s, 3, 26, SOFT, "−" .. fmt(left) .. "  /  " .. os.date("%H:%M", os.time() + math.floor(left)))
+    -- the controls
+    local labels = {back10 = "↺10", play = paused and "▶" or "❚❚", fwd10 = "↻10", cc = "CC", audio = "Audio", gear = "⚙"}
+    local xs = {back10 = L + 32 * s, play = L + 130 * s, fwd10 = L + 228 * s,
+                cc = R - 250 * s, audio = R - 130 * s, gear = R - 24 * s}
+    local cy = h - 98 * s
+    for i, key in ipairs(CONTROLS) do
+        local focused = osd.open and osd.row == "controls" and osd.pos == i
+        local size = (key == "play") and 40 or 30
+        if focused then
+            local half = (key == "audio") and 62 or 42
+            box(a, xs[key] - half * s, cy - 30 * s, xs[key] + half * s, cy + 30 * s, WHITE, "00", 30 * s)
+        end
+        text(a, s, xs[key], cy, 5, size, focused and DARK or WHITE, labels[key], key == "play")
+    end
+    -- Info / Chapters
+    local tx = L
+    for i, t in ipairs(tabs()) do
+        local label = (t == "info") and "Info" or "Chapters"
+        local focused = osd.open and osd.row == "tabs" and osd.pos == i
+        if focused then box(a, tx - 14 * s, h - 62 * s, tx + (#label * 15 + 14) * s, h - 18 * s, WHITE, "00", 22 * s) end
+        text(a, s, tx, h - 40 * s, 4, 26, focused and DARK or SOFT, label, true)
+        tx = tx + (#label * 15 + 50) * s
+    end
+end
+
+local function draw_live(a, w, h, s)
+    local paused = mp.get_property_bool("pause", false)
+    box(a, 0, h - 200 * s, w, h, "000000", "50")
+    text(a, s, 56 * s, h - 120 * s, 1, 44, WHITE, esc(mp.get_property("media-title", "")), true)
+    text(a, s, 56 * s, h - 60 * s, 1, 26, MUTED,
+         (paused and "❚❚  paused    " or "") .. "OK channels   ← audio   → subtitles   Menu picture")
+end
+
+local function draw_info()
+    local w, h = screen()
+    local s = h / 1080
+    local a = assdraw.ass_new()
+    if live then draw_live(a, w, h, s) else draw_movie(a, w, h, s) end
     info.res_x, info.res_y, info.data = w, h, a.text
     info:update()
 end
 
+local function keep_up()
+    return mp.get_property_bool("pause", false) or menu_state or osd.panel
+end
+
+local close_osd   -- below
+
 local function hide_info()
-    if mp.get_property_bool("pause", false) or menu_state then return end
+    if keep_up() then return end
+    if osd.open then close_osd() end
     info:remove()
 end
 
 local function show_info(seconds)
     draw_info()
     if hide_timer then hide_timer:kill() end
-    hide_timer = mp.add_timeout(seconds or 4, hide_info)
+    hide_timer = mp.add_timeout(seconds or 5, hide_info)
 end
 
--- keep the bar moving while it is up
 mp.add_periodic_timer(0.5, function()
-    if info.data ~= "" and (mp.get_property_bool("pause", false) or (hide_timer and hide_timer:is_enabled())) then draw_info() end
+    if info.data ~= "" and (keep_up() or (hide_timer and hide_timer:is_enabled())) then draw_info() end
 end)
 mp.observe_property("pause", "bool", function(_, p)
-    if p then draw_info() else show_info(4) end
+    if p then draw_info() elseif info.data ~= "" then show_info(5) end
 end)
-
--- ---------------------------------------------------------------- menus
 
 local MAX_ROWS = 10
 local function short(label, n)
@@ -135,14 +222,21 @@ end
 
 local menu_keys = {"UP", "DOWN", "ENTER", "KP_ENTER", "SPACE", "ESC", "BS", "LEFT", "RIGHT", "MENU", "CLOSE_WIN"}
 
+local osd_bind, osd_unbind   -- the bar's keys (below): off while a menu is open, back after
+
 local function close_menu()
     menu_state = nil
     menu:remove()
     for _, k in ipairs(menu_keys) do mp.remove_key_binding("streaminc-menu-" .. k) end
+    if osd.open then osd_bind() end
     show_info(4)
 end
 
 local function open_menu(title, items)
+    if menu_state then
+        for _, k in ipairs(menu_keys) do mp.remove_key_binding("streaminc-menu-" .. k) end
+    end
+    if osd.open then osd_unbind() end
     local pos = 1
     for i, it in ipairs(items) do if it.current then pos = i end end
     menu_state = {title = title, items = items, pos = pos}
@@ -208,6 +302,7 @@ local function subs_menu()
     items[1].current = not any
     if not live then   -- right under Off, so it is always in view (files can have dozens of subtitle tracks)
         table.insert(items, 2, {label = "Find more subtitles…", action = function()
+            mp.osd_message("Looking for subtitles…", 15)
             mp.commandv("script-message", "streaminc", "subtitles")
         end})
     end
@@ -225,14 +320,142 @@ local function channels_menu()
     if #items > 0 then open_menu("Channels", items) end
 end
 
+
+-- ---------------------------------------------------------------- chapters and ⚙ settings
+
+local function chapters_menu()
+    local items = {}
+    local cur = mp.get_property_number("chapter", -1)
+    for i, c in ipairs(mp.get_property_native("chapter-list", {})) do
+        table.insert(items, {label = fmt(c.time) .. "   " .. (c.title or ("Chapter " .. i)), current = (i - 1) == cur,
+                             action = function() mp.set_property_number("chapter", i - 1) end})
+    end
+    if #items > 0 then open_menu("Chapters", items) end
+end
+
+local function choice_menu(title, values, current, apply)
+    local items = {}
+    for _, v in ipairs(values) do
+        table.insert(items, {label = v[1], current = v[2] == current, action = function() apply(v[2]); mp.osd_message(title .. ": " .. v[1], 2) end})
+    end
+    open_menu(title, items)
+end
+
+local function aspect_now()
+    if (mp.get_property_number("panscan", 0) or 0) > 0 then return "zoom" end
+    local v = mp.get_property("video-aspect-override", "no")
+    if v == "no" or v == "-1" or v == "" then return "auto" end
+    return v
+end
+
+local function gear_menu()
+    local speed = mp.get_property_number("speed", 1)
+    local delay = mp.get_property_number("sub-delay", 0)
+    local stats_on = false
+    open_menu("Settings", {
+        {label = "Aspect ratio     " .. aspect_now(), action = function()
+            choice_menu("Aspect ratio", {{"Auto", "auto"}, {"16:9", "16:9"}, {"4:3", "4:3"}, {"2.35:1", "2.35:1"}, {"Zoom (fill the screen)", "zoom"}},
+                        aspect_now(), function(v)
+                if v == "zoom" then mp.set_property("video-aspect-override", "no"); mp.set_property_number("panscan", 1)
+                else mp.set_property_number("panscan", 0); mp.set_property("video-aspect-override", v == "auto" and "no" or v) end
+            end) end},
+        {label = string.format("Speed     %.2g×", speed), action = function()
+            choice_menu("Speed", {{"0.75×", 0.75}, {"Normal", 1}, {"1.25×", 1.25}, {"1.5×", 1.5}, {"2×", 2}}, speed,
+                        function(v) mp.set_property_number("speed", v) end) end},
+        {label = string.format("Subtitle sync     %+.1f s", delay), action = function()
+            local vals = {}
+            for d = -30, 30, 5 do table.insert(vals, {string.format("%+.1f s", d / 10), d / 10}) end
+            choice_menu("Subtitle sync (later +, earlier −)", vals, math.floor(delay * 2 + 0.5) / 2,
+                        function(v) mp.set_property_number("sub-delay", v) end) end},
+        {label = "Stats for nerds", action = function() mp.command("script-binding stats/display-stats-toggle") end},
+    })
+end
+
+-- ---------------------------------------------------------------- the bar's focus and keys
+
+local OSD_KEYS = {"LEFT", "RIGHT", "UP", "DOWN", "ENTER", "KP_ENTER", "ESC", "BS"}
+
+local function row_items() return osd.row == "controls" and CONTROLS or tabs() end
+
+local function press()
+    local items = row_items()
+    local what = items[osd.pos]
+    if what == "back10" then mp.commandv("seek", "-10")
+    elseif what == "fwd10" then mp.commandv("seek", "10")
+    elseif what == "play" then mp.command("cycle pause")
+    elseif what == "cc" then subs_menu()
+    elseif what == "audio" then audio_menu()
+    elseif what == "gear" then gear_menu()
+    elseif what == "info" then osd.panel = (osd.panel == "info") and nil or "info"
+    elseif what == "chapters" then chapters_menu() end
+    show_info(6)
+end
+
+local function move(d)
+    local n = #row_items()
+    osd.pos = math.max(1, math.min(n, osd.pos + d))
+    show_info(6)
+end
+
+local function switch_row(row)
+    if osd.row == row then return end
+    osd.row = row
+    osd.pos = (row == "controls") and 2 or 1
+    show_info(6)
+end
+
+osd_bind = function()
+    mp.add_forced_key_binding("LEFT", "streaminc-osd-LEFT", function() move(-1) end, {repeatable = true})
+    mp.add_forced_key_binding("RIGHT", "streaminc-osd-RIGHT", function() move(1) end, {repeatable = true})
+    mp.add_forced_key_binding("DOWN", "streaminc-osd-DOWN", function() switch_row("tabs") end)
+    mp.add_forced_key_binding("UP", "streaminc-osd-UP", function() switch_row("controls") end)
+    for _, k in ipairs({"ENTER", "KP_ENTER"}) do mp.add_forced_key_binding(k, "streaminc-osd-" .. k, press) end
+    for _, k in ipairs({"ESC", "BS"}) do mp.add_forced_key_binding(k, "streaminc-osd-" .. k, close_osd) end
+end
+
+osd_unbind = function()
+    for _, k in ipairs(OSD_KEYS) do mp.remove_key_binding("streaminc-osd-" .. k) end
+end
+
+close_osd = function()
+    if not osd.open then return end
+    osd.open, osd.panel = false, nil
+    osd_unbind()
+    if mp.get_property_bool("pause", false) then draw_info() else info:remove() end
+end
+
+local function open_osd()
+    if live then show_info(5); return end
+    if not osd.open then
+        osd.open, osd.row, osd.pos = true, "controls", 2
+        osd_bind()
+    end
+    show_info(6)
+end
+
 mp.add_key_binding(nil, "channels", channels_menu)
-mp.add_key_binding(nil, "ok", function()
-    mp.command("cycle pause")
-    draw_info()
-end)
-mp.add_key_binding(nil, "info", function() show_info(4) end)
+mp.add_key_binding(nil, "ok", function() if live then mp.command("cycle pause"); draw_info() else open_osd() end end)
+mp.add_key_binding(nil, "playpause", function() mp.command("cycle pause"); show_info(5) end)
+mp.add_key_binding(nil, "info", function() show_info(5) end)
 mp.add_key_binding(nil, "audio", audio_menu)
 mp.add_key_binding(nil, "subs", subs_menu)
-mp.register_event("seek", function() if not menu_state then show_info(4) end end)
+mp.add_key_binding(nil, "seekback", function() mp.commandv("seek", "-10"); show_info(4) end)
+mp.add_key_binding(nil, "seekfwd", function() mp.commandv("seek", "10"); show_info(4) end)
 mp.register_event("file-loaded", function() show_info(5) end)
 mp.observe_property("osd-dimensions", "native", function() if info.data ~= "" then draw_info() end; draw_menu() end)
+
+-- streaminc sends what the bridge's subtitle services found; choosing one asks streaminc to add it (the movie plays on)
+mp.register_script_message("streaminc-results", function(json)
+    mp.osd_message("", 0)
+    local list = utils.parse_json(json or "[]") or {}
+    if #list == 0 then mp.osd_message("No subtitles found on the bridge's services", 4); return end
+    local items = {}
+    for _, r in ipairs(list) do
+        table.insert(items, {label = r.label, action = function()
+            mp.osd_message("Loading the subtitle…", 10)
+            mp.commandv("script-message", "streaminc", "pick", r.id)
+        end})
+    end
+    open_menu(string.format("Subtitles from the bridge (%d)", #list), items)
+end)
+mp.register_script_message("streaminc-note", function(msg) mp.osd_message(msg or "", 4) end)

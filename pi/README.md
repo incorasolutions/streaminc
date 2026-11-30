@@ -47,16 +47,16 @@ streaminc-tv --window
 
 | TV remote (HDMI-CEC) / keyboard | in the menus | while a video plays | in Live TV |
 |---|---|---|---|
-| arrows | move | ←/→: 10 s; ↑: audio menu; ↓: subtitles menu | ↑/↓: other channels; ←: audio; →: subtitles |
-| OK / Enter | choose | pause / play (shows the bar) | the channel list |
-| Back (Exit) / Esc | back | stop (where you were is saved) | leave |
+| OK / Enter | choose | the bar (↺10 ▶ ↻10 · CC Audio ⚙ · Info Chapters); in the bar: press | the channel list |
+| arrows | move | ←/→: 10 s (in the bar: move); ↑: audio; ↓: subtitles | ↑/↓: other channels; ←: audio; →: subtitles |
+| Back (Exit) / Esc | back | hide the bar / menu; else stop (your place is saved) | leave |
 | CH+ / CH− | | 10 min forward / back | other channels |
-| Menu / Info | episode: subtitles | find more subtitles (playback goes on after) | picture: 16:9 / as broadcast |
+| Menu / Info | episode: subtitles | find more subtitles (over the playing movie) | picture: 16:9 / as broadcast |
 | ⏯ ⏪ ⏩ ⏹ | | pause, 30 s back/forward, stop | |
 
-In the audio and subtitles menus: ↑/↓ move, OK chooses, Back closes. **Find more subtitles…** (right under Off)
-searches every subtitle service set up on the bridge. Settings → Subtitles (e.g. Romanian) is shown by itself: the
-file's track, or the best one from the bridge when the file has none.
+Menus: ↑/↓ move, OK chooses, Back closes. **Find more subtitles…** (right under Off in the subtitles menu, or Menu)
+searches every subtitle service set up on the bridge; the results open as a menu while the movie plays on.
+Settings → Subtitles (e.g. Romanian) is shown by itself: the file's track, or the best one from the bridge.
 
 CEC uses the kernel's own HDMI-CEC support (like LibreELEC, no libcec): at start streaminc introduces itself to
 the TV as **streaminc**, asks the TV to switch to it, and loads its keymap

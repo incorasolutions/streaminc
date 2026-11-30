@@ -17,6 +17,10 @@ FocusScope {
     function target() {
         return { kind: "movie", id: tmdbId, title: d ? d.title : "", poster: d ? d.poster : null, root: d ? d.rootFolder : null }
     }
+    function extra(ep) {      // the year and the overview, for the player's Info
+        if (ep) return { year: ep.airDate ? String(ep.airDate).slice(0, 4) : (d && d.year ? String(d.year) : ""), overview: ep.overview || "" }
+        return { year: d && d.year ? String(d.year) : "", overview: d ? (d.overview || (meta ? meta.overview : "")) : "" }
+    }
     function episodeTarget(ep) {
         return { kind: "episode", id: ep.id, title: (d ? d.title + " · " : "") + "S" + ep.seasonNumber + "E" + ep.episodeNumber + (ep.title ? " · " + ep.title : ""),
                  poster: d ? d.poster : null, parentTvdbId: d ? d.tvdbId : null }
@@ -50,7 +54,7 @@ FocusScope {
     // ---------------------------------------------------------------- Play / Download & play
     function startMovie(fromStart) {
         var p = app.progressOf("movie", tmdbId)
-        app.play(target(), !fromStart && p ? Math.max(0, p.positionMs / 1000 - 5) : 0)
+        app.play(target(), !fromStart && p ? Math.max(0, p.positionMs / 1000 - 5) : 0, page.extra())
     }
     function downloadAndPlay(t) {
         app.send("POST", "/api/" + t.kind + "/" + t.id + "/auto" + (t.root ? "?root=" + encodeURIComponent(t.root) : ""), null,
@@ -59,9 +63,9 @@ FocusScope {
     }
     function openEpisode(ep) {
         var t = episodeTarget(ep)
-        if (ep.hasFile) { var p = app.progressOf("episode", ep.id); app.play(t, p ? Math.max(0, p.positionMs / 1000 - 5) : 0); return }
+        if (ep.hasFile) { var p = app.progressOf("episode", ep.id); app.play(t, p ? Math.max(0, p.positionMs / 1000 - 5) : 0, page.extra(ep)); return }
         app.get("/api/episode/" + ep.id + "/status", function (st) {
-            if (st.playable) app.play(t, 0)
+            if (st.playable) app.play(t, 0, page.extra(ep))
             else if (st.state === "none") { if (app.canDownload) downloadAndPlay(t); else app.toast("This episode isn't on the server.") }
             else { waiting = t; poll.restart() }
         })

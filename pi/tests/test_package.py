@@ -68,3 +68,10 @@ def test_raspberry_pi_screen_at_1080p_once_with_backup(tmp_path):
     f.write_text("console=tty1 root=PARTUUID=ed4ce559-02 rootwait\n")
     subprocess.run(["sed", "-i", "1 s/$/ video=HDMI-A-1:1920x1080@60 video=HDMI-A-2:1920x1080@60/", str(f)], check=True)
     assert f.read_text() == "console=tty1 root=PARTUUID=ed4ce559-02 rootwait video=HDMI-A-1:1920x1080@60 video=HDMI-A-2:1920x1080@60\n"
+
+
+def test_reinstall_turns_autostart_back_on():
+    """Remove + install left streaminc off (the text login on the TV): every install turns it on, without a desktop."""
+    s = open(os.path.join(D, "postinst")).read()
+    assert 'if [ -z "$2" ] && ! systemctl is-enabled' not in s
+    assert "! systemctl is-enabled -q display-manager.service" in s and "no-autostart" in s

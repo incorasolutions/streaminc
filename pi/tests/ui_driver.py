@@ -94,10 +94,12 @@ steps = [
                     check("russian audio picked", '"lang": "rus", "title": "", "selected": true' in player.property("tracks"), player.property("tracks")),
                     check("subtitle track added", '"type": "sub"' in player.property("tracks"), player.property("tracks")),
                     shot("09-playing"))),
-    (0, lambda: (marks.update(pos=player.property("position")), player.command(["script-message", "streaminc", "subtitles"]))),   # Menu in mpv
-    (2500, lambda: (check("subtitles mid-movie", page() == "SubtitlesPage" and not player.property("running"), page()), key(Qt.Key_Down), key(Qt.Key_Return))),
-    (4000, lambda: (check("plays on after subtitles", page() == "PlayerPage" and player.property("running") and player.property("position") >= marks["pos"] - 3,
-                          (page(), player.property("position"), marks["pos"])))),
+    # Find more subtitles inside the player: the bridge's results as a menu over the playing movie
+    (0, lambda: player.command(["script-message", "streaminc", "subtitles"])),
+    (2500, lambda: (player.command(["keypress", "DOWN"]), player.command(["keypress", "ENTER"]))),   # 2nd result: Română
+    (2500, lambda: (check("subtitle chosen in the player", (state()["saved_sub"] or {}).get("id") == "rl:2", state()["saved_sub"]),
+                    check("movie kept playing", page() == "PlayerPage" and player.property("running"), page()),
+                    check("its track is on", '"lang": "ro"' in player.property("tracks"), player.property("tracks")))),
     (0, lambda: key(Qt.Key_Escape)),
     (1500, lambda: (check("back to details", page() == "DetailsPage", page()),
                     check("progress saved", (state()["watch"]["progress"].get("movie:604") or {}).get("p", {}).get("positionMs", 0) > 1000, state()["watch"]["progress"]),

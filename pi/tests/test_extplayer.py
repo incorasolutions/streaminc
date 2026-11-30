@@ -20,9 +20,10 @@ def test_mpv_options(tmp_path):
     p = Player(str(tmp_path))
     args = p._common("/run/x.sock", "/conf", "no")
     assert "--vo=gpu," in args and "--gpu-api=opengl" in args and "--scale=bilinear" in args
+    assert "--volume=100" in args
     assert "--fs" in args and "--hwdec=no" in args and "--input-ipc-server=/run/x.sock" in args and "--input-conf=/conf" in args
     keys = open(os.path.join(os.path.dirname(HERE), "streaminc_tv", "mpv", "movie.conf")).read()
-    for line in ("ENTER       script-binding streaminc/ok", "ESC         quit", "LEFT        seek -10", "UP          script-binding streaminc/audio",
+    for line in ("ENTER       script-binding streaminc/ok", "ESC         quit", "LEFT        script-binding streaminc/seekback", "UP          script-binding streaminc/audio",
                  "DOWN        script-binding streaminc/subs", "MENU        script-message streaminc subtitles"):
         assert line in keys
     live = open(os.path.join(os.path.dirname(HERE), "streaminc_tv", "mpv", "live.conf")).read()
@@ -96,16 +97,29 @@ p.command("sub-add", {str(srt)!r}, "auto", "Test", "en"); time.sleep(0.3)
 def k(x): p.command("keypress", x); time.sleep(0.4)
 out = {{"a0": p.aid}}
 k("UP"); k("DOWN"); k("ENTER"); out["a1"] = p.aid
+k("ENTER"); k("RIGHT"); k("RIGHT"); k("RIGHT"); k("ENTER"); k("UP"); k("ENTER"); out["a2"] = p.aid   # the bar: Audio, back to 1
+k("ESC")
 k("DOWN"); k("DOWN"); k("DOWN"); k("ENTER"); out["s1"] = p.sid        # Off, Find more…, the track
 k("DOWN"); k("UP"); k("UP"); k("ENTER"); out["s2"] = p.sid                # from the track up to Off
 k("DOWN"); k("DOWN"); k("ENTER"); time.sleep(0.4); out["more"] = len(got) # Find more… is right under Off
-k("ENTER"); out["paused"] = p.pause
+k("ENTER"); k("ENTER"); out["paused"] = p.pause      # OK shows the bar (focus on ▶), OK again pauses
 k("ENTER"); out["playing"] = not p.pause
 print(json.dumps(out)); p.terminate()
 ''')
     r = subprocess.run(["xvfb-run", "-a", sys.executable, str(script)], capture_output=True, text=True, timeout=60)
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert out["a0"] == 1 and out["a1"] == 2, out            # audio menu: picked the next track
+    assert out["a2"] == 1, out                               # in the bar: Audio → menu keys win over the bar's
     assert out["s1"] == 1 and out["s2"] is False, out        # subtitles menu: on, then Off
     assert out["more"] == 1, out                             # "Find more subtitles…" asks streaminc
-    assert out["paused"] and out["playing"], out             # OK pauses and plays
+    assert out["paused"] and out["playing"], out             # OK, then OK on ▶ pauses and plays
+
+
+def test_full_volume_is_set_before_playing(tmp_path, monkeypatch):
+    """PipeWire's 40% start volume made films quiet: wpctl sets the output to 100% before each video."""
+    from streaminc_tv import extplayer
+    calls = []
+    monkeypatch.setattr(extplayer.shutil, "which", lambda n: "/usr/bin/wpctl" if n == "wpctl" else None)
+    monkeypatch.setattr(extplayer.subprocess, "run", lambda args, **kw: calls.append(args))
+    extplayer.full_volume()
+    assert calls == [["/usr/bin/wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0"]]

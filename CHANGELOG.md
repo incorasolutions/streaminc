@@ -9,6 +9,19 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.40.2 (2026-11-30): the Pi's player bar, subtitles found inside the player, full volume (Pi only)
+
+- **Pi: a new player bar**, like big streaming apps: year, title, a thin progress line with a marker, elapsed time,
+  "−remaining / end time", **↺10 ▶ ↻10** and **CC · Audio · ⚙**, and **Info · Chapters** below. OK shows it (focus
+  on ▶); ←/→ move, OK presses, ↓/↑ switch rows, Back hides it. Without the bar ←/→ still jump 10 s.
+  **⚙**: aspect ratio, speed, subtitle sync, stats. **Info**: the overview. **Chapters**: jump to a chapter.
+- **Find more subtitles** no longer stops the movie or opens a full screen: the bridge's services search, and the
+  results appear as a menu over the playing movie; the one you choose is added at once and kept for every device.
+- Menus: the bar's keys no longer steal ↑/↓ from an open menu.
+- **Full volume**: PipeWire starts a new sound output at 40%; streaminc sets it to 100% before each video.
+- Reinstalling (or remove + install) turns streaminc's start on the TV back on (it stayed on the text login).
+- Only the Pi package changes (0.40.2); the other apps and the bridge stay 0.40.1.
+
 ## v0.40.1 (2026-11-30): the Pi player made for the remote: info bar, audio and subtitle menus
 
 - **Pi**: streaminc's own overlay inside mpv, made for a TV remote (mpv's bar needs a mouse, so on a TV it flashed

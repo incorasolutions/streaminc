@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 
 // Playing a movie or an episode: mpv runs full screen on top (its own program); the remote goes to it.
 // This screen shows behind it, saves where you are for every device, and offers the next episode at the end.
@@ -7,11 +6,10 @@ FocusScope {
     id: page
     property var target: ({})
     property real start: 0
+    property var extra: ({})              // {year, overview} for the bar's Info
     property var next: null
     property int countdown: 0
     property string status: "Starting…"
-    property bool forSubtitles: false     // mpv was stopped to choose a subtitle; play on from `resumeAt` after
-    property real resumeAt: 0
 
     readonly property string preferredAudio: api.setting("audioLanguage") || (app.features.audioLanguage || "")
     // Settings → Subtitles: the language (e.g. ro) is shown by itself: the file's track, or one from the bridge.
@@ -34,7 +32,7 @@ FocusScope {
         // A subtitle you chose (or Off) for this title always wins over the automatic one.
         autoSubsDone = !subLang || !!(saved && (saved.off || saved.id))
         player.playFile(api.relay(streamPath()), from, target.title || "", api.mpvLanguages(preferredAudio), api.mpvLanguages(subLang), JSON.stringify(subs),
-                        api.setting("hwdec") === "on" ? "auto-safe" : "no")
+                        api.setting("hwdec") === "on" ? "auto-safe" : "no", JSON.stringify(extra || {}))
         status = "Playing " + (target.title || "")
     }
     function save() { if (player.duration > 0) api.saveProgress(JSON.stringify(target), player.position, player.duration) }
@@ -43,8 +41,6 @@ FocusScope {
     Component.onDestruction: { if (player.running) player.stop() }
     Timer { interval: 15000; repeat: true; running: player.running; onTriggered: page.save() }
 
-    // Menu in the player: streaminc's subtitle search. mpv stops at your place, the list opens, and playback goes on.
-    StackView.onActivated: if (forSubtitles) { forSubtitles = false; begin(resumeAt) }
     // No subtitle in your language in the file: the best one from the bridge's services, loaded by itself
     // (like the TV app).
     function autoSubtitle() {
@@ -66,19 +62,40 @@ FocusScope {
         }, function () {})
     }
 
+    // Find more subtitles (the player's menu, or Menu on the remote): the bridge's services search, and the results
+    // show as a menu over the playing movie; the chosen one is added at once and kept for every device.
+    property var found: []
+    function findSubtitles() {
+        var t = target
+        var langs = [subLang || "", "en"].concat(preferredAudio ? [preferredAudio] : []).filter(function (x) { return x }).join(",")
+        app.get("/api/subtitles/" + t.kind + "/" + t.id + "?langs=" + encodeURIComponent(langs), function (r) {
+            if (!player.running || page.target !== t) return
+            found = (r && r.subtitles) || []
+            if (!found.length && r && r.message) { player.command(["script-message-to", "streaminc", "streaminc-note", r.message]); return }
+            var list = found.slice(0, 60).map(function (s) {
+                return { id: s.id, label: (s.langName || s.lang) + " · " + (s.label || "") + " · " + s.provider + (s.limited ? " (limit reached)" : "") }
+            })
+            player.command(["script-message-to", "streaminc", "streaminc-results", JSON.stringify(list)])
+        }, function (m) { player.command(["script-message-to", "streaminc", "streaminc-note", m]) })
+    }
+    function pickSubtitle(id) {
+        var s = null
+        for (var i = 0; i < found.length; i++) if (found[i].id === id) s = found[i]
+        if (!s) return
+        player.command(["sub-add", api.relay("/api/subtitles/file/" + encodeURIComponent(s.id)), "select", s.label || s.langName, s.lang])
+        player.command(["script-message-to", "streaminc", "streaminc-note", "Subtitles: " + (s.langName || s.lang) + " · " + (s.label || s.provider)])
+        app.send("PUT", "/api/subtitles/saved/" + target.kind + "/" + target.id,
+                 { id: s.id, lang: s.lang, langName: s.langName, provider: s.provider, label: s.label, offset: 0, off: false }, function () {}, function () {})
+    }
     Connections {
         target: player
         function onChanged() { if (!page.autoSubsDone) page.autoSubtitle() }
-        function onAsked(what) {
-            if (what === "subtitles" && player.running) { page.forSubtitles = true; page.resumeAt = Math.max(0, player.position - 2); player.stop() }
+        function onAsked(what, arg) {
+            if (what === "subtitles") page.findSubtitles()
+            else if (what === "pick") page.pickSubtitle(arg)
         }
         function onFinished(reason, position, duration) {
             api.setSetting("playing", "")
-            if (page.forSubtitles) {
-                if (duration > 0) api.saveProgress(JSON.stringify(page.target), position, duration)
-                app.push("SubtitlesPage.qml", { target: page.target })
-                return
-            }
             if (duration > 0) api.saveProgress(JSON.stringify(page.target), reason === "eof" ? duration : position, duration)
             if (reason === "eof") page.upNext()
             else if (reason === "error") { app.toast("This file can't be played right now."); app.back() }

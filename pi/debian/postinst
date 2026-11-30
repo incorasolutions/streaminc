@@ -22,7 +22,8 @@ if [ "$1" = "configure" ]; then
   udevadm control --reload-rules >/dev/null 2>&1 || true
   systemctl daemon-reload >/dev/null 2>&1 || true
   # Boot straight into streaminc, unless this machine has a desktop (then start it with: streaminc-tv --window).
-  if [ -z "$2" ] && ! systemctl is-enabled -q display-manager.service 2>/dev/null; then
+  # (also after a remove + install, which turned it off; touch /var/lib/streaminc/no-autostart to keep it off)
+  if ! systemctl is-enabled -q display-manager.service 2>/dev/null && [ ! -e /var/lib/streaminc/no-autostart ]; then
     systemctl enable streaminc-tv.service >/dev/null 2>&1 || true
   fi
   if systemctl is-enabled -q streaminc-tv.service 2>/dev/null; then
