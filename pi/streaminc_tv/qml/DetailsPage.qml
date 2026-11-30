@@ -61,6 +61,13 @@ FocusScope {
                  function () { waiting = t; poll.restart() },
                  function (msg) { if (msg.indexOf("already") >= 0) { waiting = t; poll.restart() } else app.toast(msg) })
     }
+    function episodeMore(ep) {    // → on an episode: subtitles when it is on the server, else choose a release
+        if (ep.hasFile) { app.push("SubtitlesPage.qml", { target: page.episodeTarget(ep) }); return true }
+        if (ep.downloading || !app.canDownload) return false
+        app.push("ReleasesPage.qml", { kind: "episode", itemId: ep.id, title: page.d ? page.d.title : "",
+                 subtitle: "S" + (ep.seasonNumber < 10 ? "0" : "") + ep.seasonNumber + "E" + (ep.episodeNumber < 10 ? "0" : "") + ep.episodeNumber + (ep.title ? " · " + ep.title : "") })
+        return true
+    }
     function openEpisode(ep) {
         var t = episodeTarget(ep)
         if (ep.hasFile) { var p = app.progressOf("episode", ep.id); app.play(t, p ? Math.max(0, p.positionMs / 1000 - 5) : 0, page.extra(ep)); return }
@@ -209,20 +216,15 @@ FocusScope {
                         Text {
                             width: parent.width; elide: Text.ElideRight; font.pixelSize: 22
                             color: modelData.hasFile ? Theme.accent : Theme.muted
-                            text: (modelData.hasFile ? (parent.parent.prog ? "Resume " + Theme.time(parent.parent.prog.positionMs / 1000) : "On the server") + "  ·  Menu: subtitles" : (modelData.downloading ? "Downloading" : (app.canDownload ? "OK: download & play  ·  Menu: choose a release" : "Not on the server")))
+                            text: (modelData.hasFile ? (parent.parent.prog ? "Resume " + Theme.time(parent.parent.prog.positionMs / 1000) : "On the server") + "  ·  →: subtitles" : (modelData.downloading ? "Downloading" : (app.canDownload ? "OK: download & play  ·  →: choose a release" : "Not on the server")))
                                   + (modelData.airDate ? "   ·   " + modelData.airDate : "")
                         }
                     }
                 }
                 Keys.onPressed: (e) => {
                     if (Theme.isOk(e.key) && currentIndex >= 0) { page.openEpisode(model[currentIndex]); e.accepted = true }
-                    else if (Theme.isMenu(e.key) && currentIndex >= 0 && model[currentIndex].hasFile) { app.push("SubtitlesPage.qml", { target: page.episodeTarget(model[currentIndex]) }); e.accepted = true }
-                    else if (Theme.isMenu(e.key) && currentIndex >= 0 && !model[currentIndex].hasFile && !model[currentIndex].downloading && app.canDownload) {
-                        var ep = model[currentIndex]
-                        app.push("ReleasesPage.qml", { kind: "episode", itemId: ep.id, title: page.d ? page.d.title : "",
-                                 subtitle: "S" + (ep.seasonNumber < 10 ? "0" : "") + ep.seasonNumber + "E" + (ep.episodeNumber < 10 ? "0" : "") + ep.episodeNumber + (ep.title ? " · " + ep.title : "") })
-                        e.accepted = true
-                    }
+                    // → (or Menu where the TV passes it on; Samsung keeps Menu for its e-Manual): more for this episode
+                    else if ((Theme.isMenu(e.key) || e.key === Qt.Key_Right) && currentIndex >= 0) { e.accepted = page.episodeMore(model[currentIndex]) }
                 }
                 Keys.onUpPressed: (e) => { if (currentIndex > 0) currentIndex--; else seasonsRow.forceActiveFocus() }
                 Keys.onDownPressed: (e) => { if (currentIndex < count - 1) currentIndex++; else if (cast.visible) cast.forceActiveFocus() }

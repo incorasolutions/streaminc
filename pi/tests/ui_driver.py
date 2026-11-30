@@ -120,7 +120,7 @@ steps = [
     (1500, lambda: (shot("13-search"), check("search results", "Breaking Bad" in json.dumps(var(nav.property("currentItem").property("results"))), ""), key(Qt.Key_Down, 6), key(Qt.Key_Right, 5), key(Qt.Key_Return))),
     (800, lambda: key(Qt.Key_Return)),                                                       # Breaking Bad
     (1500, lambda: (check("series", page() == "DetailsPage", page()), key(Qt.Key_Down, 2), shot("14-series"))),
-    (0, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Menu))),                                     # Episode 3, Menu: choose a release
+    (0, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Right))),                                    # Episode 3, →: choose a release
     (1500, lambda: (check("releases page", page() == "ReleasesPage", page()), shot("14b-releases"), key(Qt.Key_Right), key(Qt.Key_Return))),  # Whole season
     (1500, lambda: (shot("14c-season-packs"), key(Qt.Key_Down), key(Qt.Key_Return))),
     (1500, lambda: (check("season pack grabbed", "episode:1003:season:S01.pack" in state()["grabs"], state()["grabs"]),

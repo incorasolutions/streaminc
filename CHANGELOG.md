@@ -9,6 +9,13 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.44.2 (2026-11-30): → instead of Menu on episodes (Samsung keeps Menu for its e-Manual) (Pi)
+
+- **Pi**: on a Samsung TV the remote's Menu button opens the TV's e-Manual and never reaches streaminc, so
+  "Menu: choose a release" and "Menu: subtitles" on episodes did nothing. Now **→** on an episode does it:
+  **choose a release** when it isn't on the server, **subtitles** when it is. Menu still works on remotes that send it.
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.44.1 (2026-11-30): the TV remote keeps working after switching TV inputs (Pi)
 
 - **Pi**: after switching the TV to another input (or its own channels) and back, the remote did nothing. The box

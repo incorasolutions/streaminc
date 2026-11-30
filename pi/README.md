@@ -20,7 +20,7 @@ of it while a video plays (the way Pi media players play video).
 - **Play / Resume / Download & play:** downloads start through the bridge (never a second copy of something
   already on the server or downloading) and playback starts by itself once it's ready.
 - **Player (mpv):** your preferred dub is chosen automatically (Settings, or the bridge's household language);
-  ↑ in the player: audio tracks, ↓: subtitles; the subtitle you choose (movie page → **Subtitles**, or **Menu** on
+  ↑ in the player: audio tracks, ↓: subtitles; the subtitle you choose (movie page → **Subtitles**, or **→** on
   an episode) is found and kept by the bridge; next episode. Video is decoded by the processor (H.264 and HEVC up
   to 1080p on a Pi 5; Settings → Hardware video decoding uses the Pi's decoder).
 - **Live TV:** channels with now / next, CH+/CH− and the number keys, 16:9 picture by default (per channel:
@@ -28,7 +28,7 @@ of it while a video plays (the way Pi media players play video).
 - **Updates** come from your bridge (Settings → Update), installed by apt: update the bridge with the newest
   `streaminc-source.zip` (or let it fetch apps from GitHub Releases), and the box offers the new version.
 - Subtitle background (Dark box, Black box…) and size: the player's ⚙ menu.
-- **Choose a release** to download (movie: the button; episode: Menu), this episode or the whole season.
+- **Choose a release** to download (movie: the button; episode: →), this episode or the whole season.
 - **Switch profile, Restart streaminc, Restart / Turn off the box**: the button at the top right (→ past Settings,
   or Menu).
 
@@ -104,10 +104,10 @@ Then `sudo reboot`. Everyday: `streamincos status`, `streamincos logs`, `sudo st
 | TV remote (HDMI-CEC) / keyboard | in the menus | while a video plays | in Live TV |
 |---|---|---|---|
 | OK / Enter | choose | opens the bar (↺10 ▶ ↻10 · CC Audio ⚙ · Info Chapters); in the bar: press | the channel list |
-| arrows | move | open the bar; in the bar: ←/→ move, ↓/↑ rows | ↑/↓: other channels; ←: audio; →: subtitles |
+| arrows | move (→ on an episode: subtitles, or choose a release) | open the bar; in the bar: ←/→ move, ↓/↑ rows | ↑/↓: other channels; ←: audio; →: subtitles |
 | Back (Exit) / Esc | back | hide the bar / menu; else stop (your place is saved) | leave |
 | CH+ / CH− | | 10 min forward / back | other channels |
-| Menu / Info | episode: subtitles | find more subtitles (over the playing movie) | picture: 16:9 / as broadcast |
+| Menu / Info (Samsung keeps Menu for its e-Manual) | episode: as → | find more subtitles (over the playing movie) | picture: 16:9 / as broadcast |
 | ⏯ ⏪ ⏩ ⏹ | | pause, 30 s back/forward, stop | |
 
 Menus: ↑/↓ move, OK chooses, Back closes. **Find more subtitles…** (right under Off in the subtitles menu, or Menu)
