@@ -77,3 +77,11 @@ def test_reinstall_turns_autostart_back_on():
     s = open(os.path.join(D, "postinst")).read()
     assert 'if [ -z "$2" ] && ! systemctl is-enabled' not in s
     assert "! systemctl is-enabled -q display-manager.service" in s and "no-autostart" in s
+
+
+def test_boot_logo_stays_until_streaminc():
+    """The logo stays on screen through the remote setup and hands over to streaminc (no dark gap before the app)."""
+    svc = open(os.path.join(D, "streaminc-tv.service")).read()
+    assert "Before=plymouth-quit.service plymouth-quit-wait.service" in svc and "After=plymouth-quit-wait" not in svc
+    pre = [l for l in svc.splitlines() if l.startswith("ExecStartPre=")]
+    assert pre == ["ExecStartPre=+/usr/lib/streaminc-tv/cec-setup", "ExecStartPre=-+/usr/bin/plymouth quit --retain-splash"]

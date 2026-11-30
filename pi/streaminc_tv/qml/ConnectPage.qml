@@ -13,12 +13,14 @@ FocusScope {
         }, function (msg) { busy = false; error = msg; buttons.focusFirst() })
     }
     Component.onCompleted: go()
+    // The same logo, size and place as the boot logo (Plymouth), so the box goes from one to the other smoothly.
+    Wordmark { size: 152; anchors.centerIn: parent }
     Column {
-        anchors.centerIn: parent; spacing: 36
-        Wordmark { size: 96; anchors.horizontalCenter: parent.horizontalCenter }
+        anchors { horizontalCenter: parent.horizontalCenter; top: parent.verticalCenter; topMargin: 140 }
+        spacing: 36
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: page.busy ? "Connecting to your bridge…" : "Can't reach your bridge"
+            text: page.busy ? "" : "Can't reach your bridge"
             color: Theme.textBody; font.pixelSize: 34
         }
         Text {

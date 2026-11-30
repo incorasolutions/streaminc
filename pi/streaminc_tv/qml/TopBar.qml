@@ -56,7 +56,7 @@ FocusScope {
         ListView {
             id: powerList
             anchors.fill: parent; anchors.margins: 20
-            interactive: false; spacing: 6
+            interactive: false; keyNavigationEnabled: true; spacing: 6
             model: power.actions
             delegate: Rectangle {
                 property bool on: ListView.isCurrentItem && powerList.activeFocus
@@ -77,6 +77,9 @@ FocusScope {
                     else if (power.confirm !== a) power.confirm = a          // reboot / off: OK twice
                     else api.power(a)
                 } else if (Theme.isBack(e.key) || Theme.isMenu(e.key) || e.key === Qt.Key_Left) bar.closePower()
+                else if (e.key === Qt.Key_Down) { if (currentIndex < count - 1) currentIndex++ }      // ↑/↓ stay in the menu
+                else if (e.key === Qt.Key_Up) { if (currentIndex > 0) currentIndex-- }
+                else if (e.key === Qt.Key_Right) {}
                 else return
                 e.accepted = true
             }

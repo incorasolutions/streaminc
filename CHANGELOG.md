@@ -9,6 +9,14 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.43.1 (2026-11-30): the box menu keeps ↑/↓; the boot logo stays until streaminc (Pi)
+
+- **Pi**: in the top-right menu (Switch profile, Restart, Turn off) ↓ went down to the movies instead of moving in
+  the menu; ↑/↓ now stay in the menu while it is open.
+- **The boot logo stays up all along**: it is kept through the TV-remote setup and handed over to streaminc
+  (keeping its picture), and streaminc's first screen shows the same logo in the same place, so there is no dark gap.
+- Only the Pi package and the bridge's app folder change; the other apps and the bridge program stay 0.40.1.
+
 ## v0.43.0 (2026-11-30): restart and turn off from the menu (Pi)
 
 - **Pi**: the profile at the top right is now a button (→ past Settings, or Menu on the remote): **Switch profile,

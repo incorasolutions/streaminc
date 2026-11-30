@@ -6,8 +6,9 @@ Wants=network-online.target
 # streaminc takes the TV screen (tty1) instead of the text login.
 Conflicts=getty@tty1.service
 After=getty@tty1.service
-# the boot logo (Plymouth) hands the screen over to streaminc
-After=plymouth-quit-wait.service
+# The boot logo (Plymouth) stays up until streaminc starts: it is told to quit (keeping its picture on screen) only
+# right before streaminc takes the screen, and the system's own "boot finished" quit comes after us.
+Before=plymouth-quit.service plymouth-quit-wait.service
 
 [Service]
 User=streaminc
@@ -29,6 +30,7 @@ Environment=QT_WAYLAND_DISABLE_WINDOWDECORATION=1
 WorkingDirectory=/var/lib/streaminc
 # The TV remote over HDMI (kernel CEC + our keymap), as root, before the app starts.
 ExecStartPre=+/usr/lib/streaminc-tv/cec-setup
+ExecStartPre=-+/usr/bin/plymouth quit --retain-splash
 ExecStart=/usr/bin/cage -d -- /usr/bin/streaminc-tv
 Restart=always
 RestartSec=2
