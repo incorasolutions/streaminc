@@ -70,6 +70,24 @@ class Deluge:
                 return await self._rpc(method, *params)
             raise
 
+    async def add(self, kind: str, payload: Any, label: str | None = None) -> str | None:
+        """Add a release ("magnet", uri) or ("file", bytes) to Deluge's default download folder; returns its hash.
+        The label is set only when Deluge's Label plugin is on (nothing depends on it)."""
+        import base64
+        if kind == "magnet":
+            h = await self.call("core.add_torrent_magnet", payload, {})
+        else:
+            h = await self.call("core.add_torrent_file", "streaminc-burn.torrent", base64.b64encode(payload).decode(), {})
+        h = (h or "").lower() or None
+        if h and label:
+            try:
+                if label not in (await self.call("label.get_labels") or []):
+                    await self.call("label.add", label)
+                await self.call("label.set_torrent", h, label)
+            except DelugeError:
+                pass
+        return h
+
     # ---------------------------------------------------------------- answering like the qBittorrent client
     @staticmethod
     def _torrent(h: str, s: dict) -> dict:

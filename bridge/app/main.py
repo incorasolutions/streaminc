@@ -47,7 +47,7 @@ from .deluge import Deluge, DelugeError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0001.s0001.t0000.m0000.b0002.os0001"
+VERSION = "1.0-v0002.s0002.t0000.m0000.b0002.os0001"
 from contextlib import asynccontextmanager
 
 
@@ -1232,11 +1232,15 @@ async def _burn_query(kind: str, item_id: int) -> tuple[str, list[int], str, int
     return f"{s.get('title', '')} S{se:02d}E{ep:02d}", [5000], f"{s.get('title', '')} · S{se:02d}E{ep:02d}", se, ep
 
 
+_burn_links: dict[str, str] = {}      # release guid -> its download link (from the last searches)
+
+
 @app.get("/api/burn/{kind}/{item_id}/releases", dependencies=can_request)
 async def burn_releases(kind: str, item_id: int):
     """Watch & burn: what Prowlarr2's (burning) indexers have for this movie / episode."""
     _burn_key(kind, item_id)
-    query, cats, _, _, _ = await _burn_query(kind, item_id)
+    query, cats, title, _, _ = await _burn_query(kind, item_id)
+    name = title.split(" · ")[0]
     try:
         found = await prowlarr2.search(query, cats)
     except ProwlarrError as e:
@@ -1244,8 +1248,10 @@ async def burn_releases(kind: str, item_id: int):
     now = time.time()
     rows = []
     for r in found or []:
-        if (r.get("protocol") or "torrent") != "torrent":
+        if (r.get("protocol") or "torrent") != "torrent" or not burn_mod.title_matches(name, r.get("title") or ""):
             continue
+        if r.get("guid"):
+            _burn_links[r["guid"]] = r.get("magnetUrl") or r.get("downloadUrl") or ""
         pub = _ts(r.get("publishDate")) or now
         rows.append({"guid": r.get("guid"), "indexerId": r.get("indexerId"), "indexer": r.get("indexer"),
                      "title": r.get("title") or "", "size": r.get("size") or 0, "seeders": r.get("seeders"),
@@ -1265,15 +1271,25 @@ class BurnBody(BaseModel):
 
 @app.post("/api/burn/{kind}/{item_id}/start", dependencies=can_request)
 async def burn_start(kind: str, item_id: int, body: BurnBody):
-    """Prowlarr2 grabs it with its own download client; the bridge then finds it in qBittorrent, downloads it in
-    playback order with seeding off, and plays it while it downloads."""
+    """The bridge adds the release to the burn download client itself (Deluge / qBittorrent, its default folder);
+    Prowlarr2's own grab is the fallback. Then it downloads in playback order with seeding off and plays while it
+    downloads."""
     key = _burn_key(kind, item_id)
     _, _, title, season, episode = await _burn_query(kind, item_id)
-    try:
-        await prowlarr2.grab(body.guid, body.indexerId)
-    except ProwlarrError as e:
-        raise HTTPException(502, str(e))
-    burns.start(key, title=title, release=body.title, info_hash=body.infoHash, season=season, episode=episode)
+    info_hash, err = body.infoHash, None
+    link = _burn_links.get(body.guid)
+    if link:
+        try:
+            got = await burn_dl().add(*(await prowlarr2.fetch(link)), settings.burn_category or None)
+            info_hash = got or info_hash
+        except (ProwlarrError, BurnClientError) as e:
+            err = str(e)
+    if not link or err:
+        try:
+            await prowlarr2.grab(body.guid, body.indexerId)
+        except ProwlarrError as e:
+            raise HTTPException(502, err or str(e))
+    burns.start(key, title=title, release=body.title, info_hash=info_hash, season=season, episode=episode)
     return {"ok": True, "stream": f"/stream/burn/{kind}/{item_id}"}
 
 

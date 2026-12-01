@@ -159,3 +159,48 @@ def test_deluge_as_the_burn_client(tmp_path, monkeypatch):
     assert any(o[1].get("sequential_download") for o in opts)                                                 # in order
     assert c.post("/api/burn/movie/949/finished", json={"positionMs": 99, "durationMs": 100}).json() == {"burned": True}
     assert ("core.remove_torrent", [H, True]) in calls and q.deleted == []      # removed in Deluge; qBittorrent untouched
+
+
+def test_bridge_adds_the_release_to_deluge_itself(tmp_path, monkeypatch):
+    """Prowlarr2's own Deluge client failed ("Unknown method": Deluge's Label plugin off): the bridge downloads the
+    release from Prowlarr2 and adds it to Deluge itself; the label is skipped when the plugin is off."""
+    import base64
+    import json as _j
+    from app.deluge import Deluge
+    torrent = b"d8:announce3:url4:infod6:lengthi1000e4:name8:Heat.mkv12:piece lengthi16e6:pieces0:ee"
+    calls = []
+    def dh(req):
+        b = _j.loads(req.content)
+        calls.append((b["method"], b["params"]))
+        if b["method"].startswith("label."):
+            return httpx.Response(200, json={"result": None, "error": {"message": "Unknown method", "code": 2}, "id": b["id"]})
+        res = {"auth.login": True, "web.connected": True, "core.add_torrent_file": H}.get(b["method"])
+        return httpx.Response(200, json={"result": res, "error": None, "id": b["id"]})
+    c, q, grabs, _ = setup(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(main.settings, "burn_client", "deluge")
+    monkeypatch.setattr(main, "deluge", Deluge("http://deluge:8112", "pw", transport=httpx.MockTransport(dh)))
+    def ph(req):
+        if req.url.path.endswith("/download"):
+            return httpx.Response(302, headers={"location": "http://p2/api/v1/file"})
+        if req.url.path.endswith("/file"):
+            return httpx.Response(200, content=torrent)
+        return httpx.Response(200, json=[
+            {"guid": "g1", "indexerId": 7, "title": "Heat.1995.1080p.WEB", "protocol": "torrent", "seeders": 5,
+             "downloadUrl": "http://p2/api/v1/indexer/7/download?link=x"},
+            {"guid": "g2", "indexerId": 7, "title": "Heatwave.2022.1080p", "protocol": "torrent"},   # another title
+            {"guid": "g3", "indexerId": 7, "title": "Boston.Blue.S02E02.1080p", "protocol": "torrent"}])
+    monkeypatch.setattr(main, "prowlarr2", Prowlarr("http://p2", "k", transport=httpx.MockTransport(ph)))
+    assert [x["guid"] for x in c.get("/api/burn/movie/949/releases").json()["releases"]] == ["g1"]
+    assert c.post("/api/burn/movie/949/start", json={"guid": "g1", "indexerId": 7, "title": "Heat.1995.1080p.WEB"}).status_code == 200
+    add = next(p for m, p in calls if m == "core.add_torrent_file")
+    assert base64.b64decode(add[1]) == torrent and add[2] == {}               # Deluge's default download folder
+    assert ("label.get_labels", []) in calls                                   # tried, plugin off: skipped
+    assert main.burns.get("movie:949")["hash"] == H.lower() and grabs == []    # its hash; Prowlarr2 didn't grab
+
+
+def test_torrent_and_magnet_hashes():
+    import hashlib
+    info = b"d6:lengthi5e4:name1:ae"
+    assert burn_mod.torrent_hash(b"d8:announce1:x4:info" + info + b"e") == hashlib.sha1(info).hexdigest()
+    assert burn_mod.magnet_hash(f"magnet:?xt=urn:btih:{H.upper()}&dn=x") == H
+    assert burn_mod.title_matches("The Rookie", "The.Rookie.S02E02.1080p") and not burn_mod.title_matches("The Rookie", "Boston.Blue.S02E02")

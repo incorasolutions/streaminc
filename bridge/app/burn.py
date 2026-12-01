@@ -24,6 +24,63 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
 
 
+def title_matches(title: str, release: str) -> bool:
+    """The release is for this title (indexers answer a text search with look-alikes: "Boston Blue" for "The Rookie")."""
+    want = _norm(title).replace(" ", "")
+    words = _norm(release).split()
+    for i in range(len(words)):          # whole words from some point on spell the title ("Marvels.Agents" too)
+        got = ""
+        for w in words[i:]:
+            got += w
+            if len(got) >= len(want):
+                break
+        if got == want:
+            return True
+    return not want
+
+
+def magnet_hash(uri: str) -> str | None:
+    m = re.search(r"xt=urn:btih:([0-9a-fA-F]{40}|[A-Z2-7a-z]{32})", uri or "")
+    if not m:
+        return None
+    h = m.group(1)
+    if len(h) == 32:
+        import base64
+        h = base64.b32decode(h.upper()).hex()
+    return h.lower()
+
+
+def torrent_hash(data: bytes) -> str | None:
+    """The info-hash of a .torrent file (SHA-1 of its bencoded "info" dictionary)."""
+    import hashlib
+
+    def end(i: int) -> int:                     # index just past the bencoded value starting at i
+        c = data[i:i + 1]
+        if c == b"i":
+            return data.index(b"e", i) + 1
+        if c in (b"l", b"d"):
+            i += 1
+            while data[i:i + 1] != b"e":
+                i = end(i)
+            return i + 1
+        colon = data.index(b":", i)
+        return colon + 1 + int(data[i:colon])
+    try:
+        if data[:1] != b"d":
+            return None
+        i = 1
+        while data[i:i + 1] != b"e":
+            k_end = end(i)
+            key = data[data.index(b":", i) + 1:k_end]
+            v_end = end(k_end)
+            if key == b"info":
+                return hashlib.sha1(data[k_end:v_end]).hexdigest()
+            i = v_end
+    except (ValueError, IndexError):
+        return None
+    return None
+
+
 class Burns:
     def __init__(self, path: str = FILE):
         self.path = path

@@ -93,6 +93,17 @@ class QbitClient:
     async def all(self, category: str | None = None) -> list[dict]:
         return await self._json("/torrents/info", **({"category": category} if category else {}))
 
+    async def add(self, kind: str, payload, category: str | None = None) -> str | None:
+        """Add a release ("magnet", uri) or ("file", bytes) to qBittorrent's default folder; returns its hash."""
+        from app.burn import magnet_hash, torrent_hash
+        data = {"category": category} if category else {}
+        if kind == "magnet":
+            await self._req("POST", "/torrents/add", data={**data, "urls": payload})
+            return magnet_hash(payload)
+        await self._req("POST", "/torrents/add", data=data,
+                        files={"torrents": ("streaminc-burn.torrent", payload, "application/x-bittorrent")})
+        return torrent_hash(payload)
+
     async def no_seeding(self, hash_: str) -> None:
         """Watch & burn: never share it — ratio and seeding time limits 0 (it stops when complete)."""
         await self._req("POST", "/torrents/setShareLimits", data={"hashes": hash_.lower(), "ratioLimit": "0",

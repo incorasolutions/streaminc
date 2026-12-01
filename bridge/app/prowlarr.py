@@ -39,5 +39,28 @@ class Prowlarr:
         """Prowlarr2 sends the release to its download client."""
         return await self._req("POST", "/search", json={"guid": guid, "indexerId": indexer_id})
 
+    async def fetch(self, url: str) -> tuple[str, Any]:
+        """A release's download link (from a search): ("magnet", uri) or ("file", .torrent bytes)."""
+        if (url or "").startswith("magnet:"):
+            return "magnet", url
+        if not self.enabled or not url:
+            raise ProwlarrError("this release has no download link")
+        for _ in range(5):
+            try:
+                r = await self._client.get(url, follow_redirects=False)
+            except httpx.HTTPError as e:
+                raise ProwlarrError(f"couldn't download the release: {str(e) or type(e).__name__}") from e
+            if r.is_redirect:
+                url = r.headers.get("location", "")
+                if url.startswith("magnet:"):
+                    return "magnet", url
+                continue
+            if r.status_code >= 400:
+                raise ProwlarrError(f"couldn't download the release ({r.status_code}): {r.text[:150]}")
+            if r.content[:1] != b"d":
+                raise ProwlarrError("the indexer didn't send a .torrent file")
+            return "file", r.content
+        raise ProwlarrError("couldn't download the release (too many redirects)")
+
     async def ping(self) -> Any:
         return await self._req("GET", "/system/status")

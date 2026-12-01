@@ -11,6 +11,7 @@ Each release raises the counters of the sections it changed. VERSION.json keeps 
 
   python3 tools/version.py show            print the forms
   python3 tools/version.py bump b v        raise sections b and v, then write the version into every app and the bridge
+  python3 tools/version.py bump v --server   the same, but only the bridge / TV box changed (the apps keep theirs)
   python3 tools/version.py apply           write the current version into every app and the bridge
 """
 import json
@@ -82,11 +83,13 @@ def main(argv: list[str]) -> None:
     d = load()
     cmd = argv[0] if argv else "show"
     if cmd == "bump":
+        server = "--server" in argv          # only the bridge / TV box changed: the apps keep their version
+        argv = [a for a in argv if a != "--server"]
         for k in argv[1:]:
             if k not in SECTIONS:
                 raise SystemExit(f"unknown section {k} (one of {', '.join(SECTIONS)})")
             d[k] = int(d[k]) + 1
-        if any(k in ("v", "s", "t", "m", "b") for k in argv[1:]):     # the apps change: a new build number, rebuilt
+        if not server and any(k in ("v", "s", "t", "m", "b") for k in argv[1:]):     # the apps change: a new build number, rebuilt
             d["androidCode"] = {k: int(c) + 1 for k, c in d["androidCode"].items()}
             d["apps"] = {k: d[k] for k in ("product",) + SECTIONS}
         else:                                                          # os. only: the apps stay as they are

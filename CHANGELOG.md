@@ -24,6 +24,20 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0002 s.0002 (2026-12-01): Watch & burn fixes — the bridge adds the release to Deluge itself
+
+`1.0-v0002.s0002.t0000.m0000.b0002.os0001` — the bridge (and the TV box package, same version); the TV / phone /
+tablet / PC apps are unchanged (`…b0002.os0000`).
+
+- **"Prowlarr2 /search → 500: Unknown method (DelugeProxy)"**: Prowlarr2's own Deluge client calls Deluge's Label
+  plugin, which answers "Unknown method" when the plugin is off. The bridge now downloads the release from Prowlarr2
+  (a .torrent or a magnet link) and adds it to Deluge (or qBittorrent) itself, into its default download folder, and
+  knows its hash right away. The label is set only when the Label plugin is on. Prowlarr2's own grab stays as the
+  fallback.
+- **Only releases of this title**: indexers answer a text search with look-alikes ("Boston Blue S02E02" for The Rookie
+  S02E02). The list now shows only releases whose name spells the title as whole words.
+- `tools/version.py bump … --server`: raise sections for a bridge / TV box-only change without offering app updates.
+
 ## 1.0 · os.0001 (2026-12-01): every symbol shows on the TV box ("NO GLYPH" gone)
 
 `1.0-v0001.s0001.t0000.m0000.b0002.os0001` — the TV box (Pi) and the bridge; the TV / phone / tablet / PC apps stay
