@@ -24,6 +24,17 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0003 s.0003 (2026-12-01): Watch & burn with Transmission
+
+`1.0-v0003.s0003.t0000.m0000.b0002.os0001` — the bridge (and the TV box package, same version); the apps are unchanged.
+
+- **Transmission** is now a burn download client (setup page → Watch & burn → "Download client for burns":
+  Transmission, Deluge or the bridge's qBittorrent; address like `http://192.168.1.10:9091`, user / password if
+  Transmission has them, **Test Transmission**). The bridge adds the release itself (its default download folder),
+  downloads it in playback order (Transmission 4.1+), turns seeding off (ratio 0), plays it while it downloads and
+  removes it with its data after you've watched it — only its own burns, as before.
+- The label / category is optional with Transmission too (Transmission 3+ labels).
+
 ## 1.0 · v.0002 s.0002 (2026-12-01): Watch & burn fixes — the bridge adds the release to Deluge itself
 
 `1.0-v0002.s0002.t0000.m0000.b0002.os0001` — the bridge (and the TV box package, same version); the TV / phone /

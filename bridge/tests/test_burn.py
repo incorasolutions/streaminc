@@ -204,3 +204,59 @@ def test_torrent_and_magnet_hashes():
     assert burn_mod.torrent_hash(b"d8:announce1:x4:info" + info + b"e") == hashlib.sha1(info).hexdigest()
     assert burn_mod.magnet_hash(f"magnet:?xt=urn:btih:{H.upper()}&dn=x") == H
     assert burn_mod.title_matches("The Rookie", "The.Rookie.S02E02.1080p") and not burn_mod.title_matches("The Rookie", "Boston.Blue.S02E02")
+
+
+def test_transmission_as_the_burn_client(tmp_path, monkeypatch):
+    """Transmission: session-id handshake, the bridge adds the release, plays it in order with seeding off, reads its
+    pieces, and removes it with its data when watched."""
+    import base64
+    import json as _j
+    from app.transmission import Transmission
+    torrent = b"d8:announce3:url4:infod6:lengthi1000e4:name8:Heat.mkv12:piece lengthi16e6:pieces0:ee"
+    calls, store = [], {}
+    def handler(req):
+        if req.headers.get("X-Transmission-Session-Id") != "sid":
+            return httpx.Response(409, headers={"X-Transmission-Session-Id": "sid"})
+        b = _j.loads(req.content)
+        m, a = b["method"], b.get("arguments") or {}
+        calls.append((m, a))
+        res = {}
+        if m == "torrent-add":
+            assert base64.b64decode(a["metainfo"]) == torrent
+            store[H] = {"hashString": H, "name": "Heat.mkv", "percentDone": 0.3, "status": 4, "downloadDir": "/downloads",
+                        "labels": [], "totalSize": 1000, "addedDate": time.time(), "pieceSize": 16, "pieceCount": 4,
+                        "pieces": base64.b64encode(bytes([0b11000000])).decode(),
+                        "files": [{"name": "Heat.mkv", "length": 1000}], "fileStats": [{"wanted": True}]}
+            res = {"torrent-added": {"hashString": H}}
+        elif m == "torrent-get":
+            ts = [t for h, t in store.items() if not a.get("ids") or h in a["ids"]]
+            res = {"torrents": [{k: t[k] for k in a["fields"] if k in t} for t in ts]}
+        elif m == "torrent-remove":
+            for h in a["ids"]:
+                store.pop(h, None)
+        elif m == "session-get":
+            res = {"version": "4.0.6"}
+        return httpx.Response(200, json={"result": "success", "arguments": res})
+    t = Transmission("http://tr:9091", transport=httpx.MockTransport(handler))
+    assert t.base_url == "http://tr:9091/transmission/rpc"
+    c, q, grabs, _ = setup(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(main.settings, "burn_client", "transmission")
+    monkeypatch.setattr(main, "transmission", t)
+    def ph(req):
+        if req.url.path.endswith("/download"):
+            return httpx.Response(200, content=torrent)
+        return httpx.Response(200, json=[{"guid": "g1", "indexerId": 7, "title": "Heat.1995.1080p.WEB", "protocol": "torrent",
+                                          "downloadUrl": "http://p2/api/v1/indexer/7/download?link=x"}])
+    monkeypatch.setattr(main, "prowlarr2", Prowlarr("http://p2", "k", transport=httpx.MockTransport(ph)))
+    assert [x["guid"] for x in c.get("/api/burn/movie/949/releases").json()["releases"]] == ["g1"]
+    assert c.post("/api/burn/movie/949/start", json={"guid": "g1", "indexerId": 7, "title": "Heat.1995.1080p.WEB"}).status_code == 200
+    assert grabs == [] and main.burns.get("movie:949")["hash"] == H
+    assert ("torrent-set", {"ids": [H], "labels": ["streaminc-burn"]}) in calls
+    st = c.get("/api/burn/movie/949/status").json()
+    assert st["playable"] and st["streamPath"] == "/stream/burn/movie/949"
+    assert any(m == "torrent-set" and a.get("seedRatioMode") == 1 and a.get("seedRatioLimit") == 0 for m, a in calls)
+    assert asyncio.run(t.piece_states(H)) == [2, 2, 0, 0]
+    assert asyncio.run(t.files(H)) == [{"index": 0, "name": "Heat.mkv", "size": 1000, "priority": 1}]
+    assert asyncio.run(t.torrent(H))["content_path"] == "/downloads/Heat.mkv"
+    assert c.post("/api/burn/movie/949/finished", json={"positionMs": 99, "durationMs": 100}).json() == {"burned": True}
+    assert ("torrent-remove", {"ids": [H], "delete-local-data": True}) in calls and q.deleted == []

@@ -53,7 +53,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0002 s.0002 t.0000 m.0000 b.0002 os.0001</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0003 s.0003 t.0000 m.0000 b.0002 os.0001</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -133,21 +133,25 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
   <section>
     <h2>Watch &amp; burn (Prowlarr2) <span class="badge" id="b-prowlarr2">optional</span></h2>
     <p class="hint">Watch a movie or one episode straight from a release without keeping it: <b>Watch &amp; burn</b>
-      on every device searches your burning indexers in Prowlarr2, Prowlarr2 grabs it with its own download client
-      (Deluge, or this bridge's qBittorrent), and the bridge plays it while it downloads — not added to the library,
+      on every device searches your burning indexers in Prowlarr2, the bridge adds it to the burn download client
+      (Transmission, Deluge, or this bridge's qBittorrent), and the bridge plays it while it downloads — not added to the library,
       seeding off, deleted after you've watched it (or 48 hours after you last played it). The category is the one
       Prowlarr2's download client puts it in.</p>
     <div class="grid">
       <div><label>Prowlarr2 address</label><input name="prowlarr2_url" placeholder="http://192.168.1.10:9697"></div>
       <div class="secret"><label>Prowlarr2 API key</label><input name="prowlarr2_key" type="password"><button type="button" onclick="peek(this)">show</button></div>
-      <div><label>Download client for burns</label><select name="burn_client"><option value="deluge">Deluge (Prowlarr2's own)</option><option value="qbittorrent">qBittorrent (the bridge's)</option></select></div>
+      <div><label>Download client for burns</label><select name="burn_client"><option value="transmission">Transmission</option><option value="deluge">Deluge</option><option value="qbittorrent">qBittorrent (the bridge's)</option></select></div>
+      <div><label>Transmission address</label><input name="transmission_url" placeholder="http://192.168.1.10:9091"></div>
+      <div><label>Transmission user (if set)</label><input name="transmission_user"></div>
+      <div class="secret"><label>Transmission password (if set)</label><input name="transmission_pass" type="password"><button type="button" onclick="peek(this)">show</button></div>
       <div><label>Deluge Web UI address</label><input name="deluge_url" placeholder="http://192.168.1.10:8112"></div>
       <div class="secret"><label>Deluge Web UI password</label><input name="deluge_pass" type="password"><button type="button" onclick="peek(this)">show</button></div>
       <div><label>Label / category (optional)</label><input name="burn_category" placeholder="streaminc-burn"></div>
     </div>
-    <p class="hint">Deluge: the same download folder as the bridge can see (Folders below). A label (Deluge's Label
-      plugin) is optional; if set, only downloads with that label are ever burned.</p>
+    <p class="hint">Transmission / Deluge: the same download folder as the bridge can see (Folders below). A label (Transmission
+      labels, Deluge's Label plugin) is optional; if set, only downloads with that label are ever burned.</p>
     <div class="row"><button type="button" onclick="test('prowlarr2')">Test Prowlarr2</button><span class="msg" id="m-prowlarr2"></span>
+      <button type="button" onclick="test('transmission')">Test Transmission</button><span class="msg" id="m-transmission"></span>
       <button type="button" onclick="test('deluge')">Test Deluge</button><span class="msg" id="m-deluge"></span></div>
   </section>
 

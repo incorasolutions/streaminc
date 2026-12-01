@@ -44,10 +44,11 @@ from . import metastore
 from . import burn as burn_mod
 from .prowlarr import Prowlarr, ProwlarrError
 from .deluge import Deluge, DelugeError
+from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0002.s0002.t0000.m0000.b0002.os0001"
+VERSION = "1.0-v0003.s0003.t0000.m0000.b0002.os0001"
 from contextlib import asynccontextmanager
 
 
@@ -137,20 +138,22 @@ music_req = make_music_requests(settings)
 
 prowlarr2 = Prowlarr(settings.prowlarr2_url, settings.prowlarr2_key)
 deluge = Deluge(settings.deluge_url, settings.deluge_pass)
+transmission = Transmission(settings.transmission_url, settings.transmission_user, settings.transmission_pass)
 burns = burn_mod.Burns()
-BurnClientError = (QbitError, DelugeError)
+BurnClientError = (QbitError, DelugeError, TransmissionError)
 
 
 def burn_dl():
-    """The burn download client: Deluge (with Prowlarr2) or the bridge's qBittorrent."""
-    return deluge if settings.burn_client == "deluge" else qbit
+    """The burn download client: Transmission, Deluge or the bridge's qBittorrent."""
+    return {"deluge": deluge, "transmission": transmission}.get(settings.burn_client, qbit)
 
 
 def rebuild_clients() -> None:
     """Called after the setup page saves new settings: no restart needed."""
-    global radarr, sonarr, qbit, tmdb, mdblist, tvh, music, music_req, prowlarr2, deluge
+    global radarr, sonarr, qbit, tmdb, mdblist, tvh, music, music_req, prowlarr2, deluge, transmission
     prowlarr2 = Prowlarr(settings.prowlarr2_url, settings.prowlarr2_key)
     deluge = Deluge(settings.deluge_url, settings.deluge_pass)
+    transmission = Transmission(settings.transmission_url, settings.transmission_user, settings.transmission_pass)
     radarr, sonarr, qbit, tmdb = make_clients(settings)
     mdblist = ext_ratings.MdbList(settings.mdblist_key)
     tvh = make_tvh(settings)
@@ -1320,7 +1323,7 @@ async def burn_status(kind: str, item_id: int):
     except BurnClientError as e:
         return {"state": "searching", "playable": False, "message": str(e)}
     if t is None:
-        return {"state": "searching", "playable": False, "message": "Prowlarr2 is sending it to qBittorrent…"}
+        return {"state": "searching", "playable": False, "message": "Waiting for the download client to start it…"}
     src = await streaming.torrent_source(burn_dl(), it["hash"], it.get("season"), it.get("episode"))
     if src is None:
         return {"state": "downloading", "playable": False, "progress": float(t.get("progress") or 0), "message": "Getting the file list…"}
@@ -1399,9 +1402,9 @@ async def _burn_delete(key: str) -> bool:
         if t is not None:
             arr = await _arr_download_ids()
             label = t.get("category") or ""
-            # Deluge (Prowlarr2's own, burn-only): a torrent without a label is fine (no Label plugin); a label must match
+            # Deluge / Transmission (burn-only clients): a torrent without a label is fine; a label must match
             category_ok = (not settings.burn_category or label == settings.burn_category
-                           or (dl is deluge and not label))
+                           or (dl in (deluge, transmission) and not label))
             if "*unknown*" in arr or h in arr or not category_ok:
                 burns.forget(key)             # not ours to delete: forget it, leave the files alone
                 return False
@@ -3103,7 +3106,13 @@ async def test_config(service: str, values: dict[str, Any]):
                 return {"ok": False, "error": "Enter Prowlarr2's address and API key (or leave empty to skip)"}
             info = await p2.ping()
             return {"ok": True, "message": f"Prowlarr2 {info.get('version', '')} works. Burns go to its download client: "
-                                           f"{'Deluge' if tmp.burn_client == 'deluge' else 'qBittorrent'}."}
+                                           f"{ {'deluge': 'Deluge', 'transmission': 'Transmission'}.get(tmp.burn_client, 'qBittorrent') }."}
+        if service == "transmission":
+            t = Transmission(tmp.transmission_url, tmp.transmission_user, tmp.transmission_pass)
+            if not t.enabled:
+                return {"ok": False, "error": "Enter Transmission's address (or leave empty to skip)"}
+            ver, n = await t.version(), len(await t.all())
+            return {"ok": True, "message": f"Transmission {ver} works: {n} torrent{'s' if n != 1 else ''} there"}
         if service == "deluge":
             d = Deluge(tmp.deluge_url, tmp.deluge_pass)
             if not d.enabled:

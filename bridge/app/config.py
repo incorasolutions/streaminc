@@ -79,10 +79,13 @@ class Settings:
     prowlarr2_url: str = field(default_factory=lambda: _env("PROWLARR2_URL").rstrip("/"))
     prowlarr2_key: str = field(default_factory=lambda: _env("PROWLARR2_API_KEY"))
     burn_category: str = field(default_factory=lambda: _env("BURN_CATEGORY", "streaminc-burn"))
-    # the burn download client: "deluge" (Prowlarr2 + Deluge) or "qbittorrent" (the bridge's own)
+    # the burn download client: "transmission", "deluge" or "qbittorrent" (the bridge's own)
     burn_client: str = field(default_factory=lambda: _env("BURN_CLIENT", "deluge"))
     deluge_url: str = field(default_factory=lambda: _env("DELUGE_URL").rstrip("/"))
     deluge_pass: str = field(default_factory=lambda: _env("DELUGE_PASSWORD"))
+    transmission_url: str = field(default_factory=lambda: _env("TRANSMISSION_URL").rstrip("/"))
+    transmission_user: str = field(default_factory=lambda: _env("TRANSMISSION_USER"))
+    transmission_pass: str = field(default_factory=lambda: _env("TRANSMISSION_PASSWORD"))
 
     # Live TV: Tvheadend server (e.g. http://192.168.1.20:9981), its user, and the stream profile
     # ("pass" = untouched MPEG-TS; or a transcoding profile such as "webtv-h264-aac-mpegts").
@@ -170,6 +173,9 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "burn_client": ("BURN_CLIENT", "str"),
     "deluge_url": ("DELUGE_URL", "url"),
     "deluge_pass": ("DELUGE_PASSWORD", "secret"),
+    "transmission_url": ("TRANSMISSION_URL", "url"),
+    "transmission_user": ("TRANSMISSION_USER", "str"),
+    "transmission_pass": ("TRANSMISSION_PASSWORD", "secret"),
     "tvh_url": ("TVH_URL", "url"),
     "tvh_user": ("TVH_USERNAME", "str"),
     "tvh_pass": ("TVH_PASSWORD", "secret"),
