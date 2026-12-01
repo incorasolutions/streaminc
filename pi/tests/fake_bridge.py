@@ -1,6 +1,7 @@
 """A small stand-in for the bridge (plain HTTP, sample library) to drive the box's screens in tests."""
 from __future__ import annotations
 
+import asyncio
 import os
 import struct
 import sys
@@ -117,7 +118,11 @@ def explore_options():
 @app.get("/api/explore")
 def explore(kind: str = "movie", sort: str = "popular", page: int = 1, genre: str = "", decade: str = "", rating: str = "", service: str = ""):
     STATE.setdefault("explore", []).append({"kind": kind, "sort": sort, "genre": genre, "page": page})
-    return {"items": MOVIES if kind == "movie" else SERIES, "page": page, "totalPages": 1}
+    if kind != "movie":
+        return {"items": SERIES, "page": page, "totalPages": 1}
+    # many pages of movies (each page new titles), like TMDB
+    items = [movie(5000 + page * 20 + i - 600, f"Film {page}-{i}", 2000 + i, False) for i in range(20)]
+    return {"items": (MOVIES + items) if page == 1 else items, "page": page, "totalPages": 5}
 
 
 @app.get("/api/series/{tvdb}")
@@ -208,7 +213,8 @@ def live():
 
 
 @app.get("/api/person/{pid}")
-def person(pid: int):
+async def person(pid: int):
+    await asyncio.sleep(1.5)          # like TMDB: the cast & crew rows arrive after the others
     return {"id": pid, "name": "Keanu Reeves", "department": "Acting", "biography": "An actor.", "knownFor": MOVIES[:2]}
 
 

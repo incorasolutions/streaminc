@@ -21,7 +21,7 @@ FocusScope {
         y: 560
         title: "Known for"
         items: page.p ? page.p.knownFor || [] : []
-        captionOf: function (it) { return (it.title || "") + (it.role ? " · " + it.role : "") }
+        captionOf: function (it) { return [it.year || "", it.role || ""].filter(function (x) { return x !== "" }).join(" · ") }
         onActivated: (item) => app.openItem(item)
     }
 }

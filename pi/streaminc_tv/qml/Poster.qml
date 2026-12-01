@@ -9,7 +9,7 @@ Item {
     property string caption: ""
     property bool wide: false
     width: wide ? 400 : 220
-    height: (wide ? 225 : 330) + 52
+    height: (wide ? 225 : 330) + 84
     z: focused ? 2 : 1
     Rectangle {
         id: frame
@@ -47,10 +47,18 @@ Item {
             width: 18; height: 18; radius: 9; color: Theme.accent
         }
     }
+    // the name, then the year / role / details underneath (like Plex)
     Text {
+        id: nameLine
         anchors { top: frame.bottom; topMargin: 12; left: parent.left; right: parent.right }
-        text: card.caption || (card.item ? ((card.item.title || card.item.name || "") + (card.item.year ? "  " + card.item.year : "")) : "")
-        color: card.focused ? Theme.textHi : Theme.muted
-        font.pixelSize: 22; elide: Text.ElideRight
+        text: card.item ? (card.item.title || card.item.name || "") : ""
+        color: card.focused ? Theme.textHi : Theme.textBody
+        font.pixelSize: 23; font.weight: Font.DemiBold; elide: Text.ElideRight
+    }
+    Text {
+        anchors { top: nameLine.bottom; topMargin: 4; left: parent.left; right: parent.right }
+        text: card.caption !== "" ? card.caption : (card.item && card.item.year ? String(card.item.year) : "")
+        color: Theme.muted
+        font.pixelSize: 20; elide: Text.ElideRight
     }
 }

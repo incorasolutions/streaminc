@@ -9,6 +9,19 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.46.0 (2026-12-01): episodes on their own page, names under posters, no lost remote on title pages (Pi)
+
+- **Series**: a season's episodes are on their own page (**OK on a season**), so the series page stays short:
+  seasons, then ↓ straight to Cast & crew, More like this and the rest. On the episodes page OK plays (or downloads
+  and plays: back on the series page it starts by itself), → chooses a release / subtitles, as before.
+- **Names under posters**: the title first, then the year (or role) underneath, like Plex.
+- **Title pages: the remote no longer gets stuck.** The rows below Cast & crew arrive one by one and were rebuilt
+  each time, taking the remote's place away when you were on one; it now stays on the same row. If the place is
+  ever lost, the next arrow / OK brings it back to the top. A series without buttons (already on the server)
+  stopped at the seasons with its title out of view; the seasons now count as the page's top.
+- **What to watch**: going down the grid loaded more titles and jumped back to the top; you now stay where you are.
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.45.2 (2026-12-01): the progress bar can be selected; a title's page scrolls back to its top (Pi)
 
 - **Player**: the progress bar in the bar can now be selected: **↑** from the buttons. **←/→** move the knob (10 s;

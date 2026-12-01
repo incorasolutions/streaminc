@@ -32,7 +32,9 @@ FocusScope {
             var seen = {}, out = items.slice()
             out.forEach(function (x) { seen[x.type + x.tmdbId] = 1 })
             ;(r.items || []).forEach(function (x) { if (!seen[x.type + x.tmdbId]) { seen[x.type + x.tmdbId] = 1; out.push(x) } })
+            var keep = grid.currentIndex, more = items.length > 0    // more titles: stay where you are (no jump to the top)
             items = out; pageNo = r.page || pageNo + 1; total = r.totalPages || 1; loading = false; error = ""
+            if (more && keep >= 0) { grid.currentIndex = keep; grid.positionViewAtIndex(keep, GridView.Contain) }
         }, function (m) { loading = false; error = m })
     }
     function choices(which) {
@@ -84,7 +86,7 @@ FocusScope {
         id: grid
         x: Theme.edge - 10; y: head.y + head.height + 24; width: 1920 - 2 * Theme.edge + 20; height: 1080 - y
         clip: true
-        cellWidth: 254; cellHeight: 452
+        cellWidth: 254; cellHeight: 470
         model: page.items
         highlightMoveDuration: 150
         preferredHighlightBegin: 30; preferredHighlightEnd: 480; highlightRangeMode: GridView.ApplyRange

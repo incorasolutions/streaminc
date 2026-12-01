@@ -10,7 +10,7 @@ FocusScope {
     property var captionOf: null
     signal activated(var item)
     width: parent ? parent.width : 1800
-    height: titleText.height + 18 + (wide ? 225 : 330) + 52 + 30
+    height: titleText.height + 18 + (wide ? 225 : 330) + 84 + 30
     Text {
         id: titleText
         x: Theme.edge

@@ -43,7 +43,7 @@ FocusScope {
         delegate: MediaRow {
             width: rows.width
             title: modelData.title; items: modelData.items; focus: ListView.isCurrentItem
-            captionOf: modelData.people ? function (it) { return it.name || "" } : null
+            captionOf: modelData.people ? function (it) { return it.department || it.knownForDepartment || "" } : null
             onActivated: (item) => { if (modelData.people) app.push("PersonPage.qml", { personId: item.id }); else app.openItem(item) }
         }
         Keys.onLeftPressed: kb.forceActiveFocus()

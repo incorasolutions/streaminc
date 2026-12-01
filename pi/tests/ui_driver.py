@@ -62,6 +62,27 @@ def key(k, n=1):
         QTest.keyClick(win, k)
 
 
+def explore_index():
+    pg = nav.property("currentItem")
+    for f in pg.findChildren(QObject):
+        if f.metaObject().className().startswith("QQuickGridView"):
+            return f.property("currentIndex")
+    return -1
+
+
+def focus_in_page_row():
+    """The remote's focus is on something in a title page's rows (not lost)."""
+    f = win.activeFocusItem()
+    pg = nav.property("currentItem")
+    while f is not None:
+        if f.metaObject().className().startswith("MediaRow") or f.objectName() == "rowList":
+            return True
+        if f == pg:
+            return False
+        f = f.parentItem()
+    return False
+
+
 def page_scroll():
     pg = nav.property("currentItem")
     for f in pg.findChildren(QObject):
@@ -134,14 +155,21 @@ steps = [
     (800, lambda: (check("search", page() == "SearchPage", page()), [key(k) for k in (Qt.Key_B, Qt.Key_R, Qt.Key_E, Qt.Key_A, Qt.Key_K)])),
     (1500, lambda: (shot("13-search"), check("search results", "Breaking Bad" in json.dumps(var(nav.property("currentItem").property("results"))), ""), key(Qt.Key_Down, 6), key(Qt.Key_Right, 5), key(Qt.Key_Return))),
     (800, lambda: key(Qt.Key_Return)),                                                       # Breaking Bad
-    (1500, lambda: (check("series", page() == "DetailsPage", page()), key(Qt.Key_Down, 2), shot("14-series"))),
-    (0, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Right))),                                    # Episode 3, →: choose a release
+    (1500, lambda: (check("series", page() in ("DetailsPage", "EpisodesPage"), page()), shot("14-series"),
+                    page() == "DetailsPage" and key(Qt.Key_Return))),                                        # OK on Season 1: its episodes
+    (1200, lambda: (check("episodes page", page() == "EpisodesPage", page()), shot("14a-episodes"))),
+    (0, lambda: (key(Qt.Key_Up, 5), key(Qt.Key_Down, 2), key(Qt.Key_Right))),                # Episode 3, →: choose a release
     (1500, lambda: (check("releases page", page() == "ReleasesPage", page()), shot("14b-releases"), key(Qt.Key_Right), key(Qt.Key_Return))),  # Whole season
     (1500, lambda: (shot("14c-season-packs"), key(Qt.Key_Down), key(Qt.Key_Return))),
     (1500, lambda: (check("season pack grabbed", "episode:1003:season:S01.pack" in state()["grabs"], state()["grabs"]),
-                    check("back on the series", page() == "DetailsPage", page()))),
+                    check("back on the episodes", page() == "EpisodesPage", page()))),
     (0, lambda: key(Qt.Key_Return)),                                                         # Episode 3: not on the server → Download & play
-    (2500, lambda: (check("episode download started", "episode:1003" in state()["auto"], state()["auto"]), shot("15-waiting"))),
+    (2500, lambda: (check("episode download started", "episode:1003" in state()["auto"], state()["auto"]),
+                    check("waiting on the series page", page() == "DetailsPage", page()), shot("15-waiting"),
+                    key(Qt.Key_Down))),                                                      # ↓ from the seasons: straight to Cast & crew
+    (800, lambda: (check("↓ from the seasons goes past the episodes", page() == "DetailsPage" and page_scroll() > 0, page_scroll()),
+                   key(Qt.Key_Up, 4))),
+    (800, lambda: check("back up: the series' title in view", page_scroll() == 0, page_scroll())),
     (0, lambda: (key(Qt.Key_Escape), key(Qt.Key_Escape))),
     (1000, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 3), key(Qt.Key_Return))),               # Live TV
     (1500, lambda: (check("live", page() == "LivePage", page()), shot("16-live"), key(Qt.Key_Return))),
@@ -173,8 +201,19 @@ steps = [
                     shot("23-what-to-watch"), key(Qt.Key_Right), key(Qt.Key_Return))),                       # Series
     (1500, lambda: (check("series explored", (state().get("explore") or [{}])[-1].get("kind") == "tv", state().get("explore")),
                     key(Qt.Key_Left), key(Qt.Key_Return))),                                                   # Movies
-    (1500, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Return))),                                                  # ↓↓ the grid, OK
-    (2500, lambda: (check("title from what to watch", page() == "DetailsPage", page()),
+    # down the grid: more titles load as you go, and you stay where you are
+    (1500, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Down, 2))),
+    (1500, lambda: (check("more titles loaded", len(var(nav.property("currentItem").property("items"))) > 23,
+                          len(var(nav.property("currentItem").property("items")))),
+                    check("still down the page, not back at the top", explore_index() >= 14, explore_index()),
+                    key(Qt.Key_Up, 3))),
+    (800, lambda: key(Qt.Key_Return)),                                                                          # back on the first row: OK
+    # down onto the rows while the cast & crew rows are still on their way (they rebuild the rows when they come)
+    (900, lambda: key(Qt.Key_Down, 3)),
+    (2500, lambda: (key(Qt.Key_Down),
+                    check("the remote still works after the rows came in", focus_in_page_row(), str(win.activeFocusItem())))),
+    (0, lambda: key(Qt.Key_Up, 12)),
+    (900, lambda: (check("title from what to watch", page() == "DetailsPage", page()),
                     check("rows after cast & crew", [r.toVariant()["title"] if hasattr(r, "toVariant") else r["title"] for r in var(nav.property("currentItem").property("rows"))][:4]
                           == ["Trailers & extras  ·  YouTube", "More like this", "More from this cast & crew", "More from Village Roadshow"],
                           [r["title"] for r in var(nav.property("currentItem").property("rows"))]),

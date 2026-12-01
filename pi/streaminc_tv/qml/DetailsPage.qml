@@ -37,7 +37,7 @@ FocusScope {
                 var ss = (s.seasons || []).filter(function (x) { return x.seasonNumber > 0 })
                 if (season < 0) season = ss.length ? ss[0].seasonNumber : (s.seasons && s.seasons.length ? s.seasons[0].seasonNumber : 0)
                 // Continue where you were: the season of the last episode in progress.
-                buttons.focusFirst()
+                Qt.callLater(page.focusTop)       // the buttons, or the seasons when a series has no buttons
                 if (tmdbId) app.get("/api/meta/tv/" + tmdbId, function (m) { meta = m }, function () {})
             }, function (msg) { error = msg })
         }
@@ -64,20 +64,42 @@ FocusScope {
                 ["Ratings", (m.ratings || []).map(function (r) { return r.label + " " + r.display }).join("   ")],
                 ["IMDb", m.imdbId || d0.imdbId || ""]].filter(function (f) { return f[1] !== "" })
     }
+    function focusTop() {
+        scroller.contentY = 0
+        if (buttons.items().length) buttons.focusFirst()
+        else if (seasonsRow.visible) seasonsRow.forceActiveFocus()
+        else if (episodes.visible) episodes.forceActiveFocus()
+        else if (cast.visible) cast.forceActiveFocus()
+    }
+    property int focusSlot: -1       // the row the remote is on (rows arrive one by one and are rebuilt)
+    function rowHasFocus() { for (var i = 0; i < moreRows.count; i++) if (moreRows.itemAt(i) && moreRows.itemAt(i).activeFocus) return true; return false }
     function setRow(slot, title, items, extra) {
         var list = (items || []).filter(function (it) { return it && it.tmdbId !== page.tmdbIdNow() })
         if (!list.length) return
         var r = rows.slice()
         r.push(Object.assign({ slot: slot, title: title, items: list }, extra || {}))
         r.sort(function (a, b) { return a.slot - b.slot })
+        var keep = rowHasFocus()
         rows = r
+        if (keep) Qt.callLater(function () {        // back on the same row, not lost
+            for (var i = 0; i < rows.length; i++) if (rows[i].slot === page.focusSlot && moreRows.itemAt(i)) { moreRows.itemAt(i).forceActiveFocus(); return }
+            page.focusTop()
+        })
+    }
+    // Safety net: if the remote's focus is ever lost on this page, the next key brings it back to the top buttons.
+    Keys.onPressed: (e) => {
+        var f = page.Window.activeFocusItem
+        var lost = !f || f === page || f === scroller || f === scroller.contentItem || f === body
+        if (lost && (e.key === Qt.Key_Up || e.key === Qt.Key_Down || e.key === Qt.Key_Left || e.key === Qt.Key_Right || Theme.isOk(e.key))) {
+            page.focusTop(); e.accepted = true
+        }
     }
     function tmdbIdNow() { return tmdbId || (d && d.tmdbId) || 0 }
     function loadRows() {
         var id = tmdbIdNow(), m = meta
         if (!id || !m || rowsFor === kind + id) return
         rowsFor = kind + id; rows = []; reviewList = []
-        var tr = (m.trailers || []).map(function (t) { return { key: t.key, title: t.name || "Trailer", fanart: t.thumb || ("https://img.youtube.com/vi/" + t.key + "/hqdefault.jpg"), tmdbId: -1 } })
+        var tr = (m.trailers || []).map(function (t) { return { key: t.key, title: t.name || "Trailer", sub: (t.type || "Video") + " · YouTube", fanart: t.thumb || ("https://img.youtube.com/vi/" + t.key + "/hqdefault.jpg"), tmdbId: -1 } })
         if (tr.length) setRow(0, "Trailers & extras  ·  YouTube", tr, { wide: true, trailers: true })
         app.get("/api/similar/" + tmdbKind + "/" + id, function (r) { setRow(1, "More like this", r.items) }, function () {})
         // the director's / creator's and the main actors' other work, merged so every name shows early
@@ -107,7 +129,7 @@ FocusScope {
         if (i === -1 && dir > 0 && !cast.visible) i = 0
         if (i < -1) return
         if (i === -1 && dir > 0) { cast.forceActiveFocus(); return }
-        if (i < 0) { if (cast.visible) cast.forceActiveFocus(); else buttons.focusFirst(); return }
+        if (i < 0) { if (cast.visible) cast.forceActiveFocus(); else page.focusTop(); return }
         if (i < n) { moreRows.itemAt(i).forceActiveFocus(); return }
         if (i === n && reviews.visible) { reviews.forceActiveFocus(); return }
     }
@@ -261,13 +283,16 @@ FocusScope {
                     Text { id: label; anchors.centerIn: parent; text: modelData.seasonNumber === 0 ? "Specials" : "Season " + modelData.seasonNumber; color: parent.on ? Theme.navy950 : Theme.textHi; font.pixelSize: 26 }
                 }
                 onCurrentIndexChanged: if (activeFocus && model[currentIndex]) page.season = model[currentIndex].seasonNumber
-                onActiveFocusChanged: if (activeFocus) { scroller.show(seasonsRow); for (var i = 0; i < model.length; i++) if (model[i].seasonNumber === page.season) currentIndex = i }
-                Keys.onUpPressed: buttons.focusFirst()
-                Keys.onDownPressed: if (episodes.count) episodes.forceActiveFocus(); else page.stepRows(-2, 1)
+                onActiveFocusChanged: if (activeFocus) { if (buttons.items().length) scroller.show(seasonsRow); else scroller.contentY = 0; for (var i = 0; i < model.length; i++) if (model[i].seasonNumber === page.season) currentIndex = i }
+                Keys.onUpPressed: page.focusTop()
+                Keys.onDownPressed: page.stepRows(-2, 1)
+                Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("EpisodesPage.qml", { host: page }); e.accepted = true } }
             }
+            Text { visible: seasonsRow.visible; color: seasonsRow.activeFocus ? Theme.accent : Theme.muted; font.pixelSize: 24
+                   text: "OK: the episodes of " + (page.season === 0 ? "Specials" : "Season " + page.season) + "  ·  ↓ Cast & crew and more" }
             ListView {
                 id: episodes
-                visible: page.kind === "series" && count > 0
+                visible: false                         // the episodes have their own page now (OK on a season)
                 width: parent.width; height: Math.min(count, 4) * 128
                 clip: true; spacing: 8
                 model: page.seasonEpisodes()
@@ -331,7 +356,7 @@ FocusScope {
                     Text { width: 220; text: modelData.role || ""; color: Theme.muted; font.pixelSize: 22; elide: Text.ElideRight }
                 }
                 Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("PersonPage.qml", { personId: model[currentIndex].id }); e.accepted = true } }
-                Keys.onUpPressed: { if (episodes.visible) episodes.forceActiveFocus(); else if (seasonsRow.visible) seasonsRow.forceActiveFocus(); else buttons.focusFirst() }
+                Keys.onUpPressed: { if (episodes.visible) episodes.forceActiveFocus(); else if (seasonsRow.visible) seasonsRow.forceActiveFocus(); else page.focusTop() }
                 Keys.onDownPressed: page.stepRows(-1, 1)
                 onActiveFocusChanged: if (activeFocus) { if (page.rows.length === 0 && !reviews.visible) scroller.toEnd(); else scroller.show(cast) }
             }
@@ -344,14 +369,14 @@ FocusScope {
                     width: 1920 - Theme.edge
                     x: -Theme.edge
                     title: modelData.title; items: modelData.items; wide: !!modelData.wide
-                    captionOf: modelData.trailers ? function (it) { return it.title } : function (it) { return [it.year || "", it.role || ""].filter(function (x) { return x !== "" }).join(" · ") }
+                    captionOf: modelData.trailers ? function (it) { return it.sub } : function (it) { return [it.year || "", it.role || ""].filter(function (x) { return x !== "" }).join(" · ") }
                     onActivated: (item) => {
                         if (modelData.trailers) app.push("TrailerPage.qml", { youtubeKey: item.key, title: item.title })
                         else app.openItem(item)
                     }
                     Keys.onUpPressed: page.stepRows(index, -1)
                     Keys.onDownPressed: page.stepRows(index, 1)
-                    onActiveFocusChanged: if (activeFocus) { if (index === page.rows.length - 1 && !reviews.visible) scroller.toEnd(); else scroller.show(mr) }
+                    onActiveFocusChanged: if (activeFocus) { page.focusSlot = modelData.slot; if (index === page.rows.length - 1 && !reviews.visible) scroller.toEnd(); else scroller.show(mr) }
                 }
             }
             // Reviews (TMDB) and the details
@@ -377,6 +402,7 @@ FocusScope {
                 }
                 Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("ReviewPage.qml", { review: model[currentIndex], title: page.d ? page.d.title : "" }); e.accepted = true } }
                 Keys.onUpPressed: page.stepRows(page.rows.length, -1)
+                Keys.onDownPressed: scroller.toEnd()
                 onActiveFocusChanged: if (activeFocus) scroller.toEnd()
             }
             Column {

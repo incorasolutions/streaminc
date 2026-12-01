@@ -113,7 +113,7 @@ Then `sudo reboot`. Everyday: `streamincos status`, `streamincos logs`, `sudo st
 | TV remote (HDMI-CEC) / keyboard | in the menus | while a video plays | in Live TV |
 |---|---|---|---|
 | OK / Enter | choose | opens the bar (progress · ↺10 ▶ ↻10 · CC Audio ⚙ · Info Chapters); in the bar: press | the channel list |
-| arrows | move (→ on an episode: subtitles, or choose a release) | open the bar; in the bar: ←/→ move, ↓/↑ rows (↑ to the progress bar: ←/→ move the knob, it jumps there when you stop or on OK) | ↑/↓: other channels; ←: audio; →: subtitles |
+| arrows | move (on a series: OK on a season opens its episodes; → on an episode: subtitles, or choose a release) | open the bar; in the bar: ←/→ move, ↓/↑ rows (↑ to the progress bar: ←/→ move the knob, it jumps there when you stop or on OK) | ↑/↓: other channels; ←: audio; →: subtitles |
 | Back (Exit) / Esc | back | hide the bar / menu; else stop (your place is saved) | leave |
 | CH+ / CH− | | 10 min forward / back | other channels |
 | Menu / Info (Samsung keeps Menu for its e-Manual) | episode: as → | find more subtitles (over the playing movie) | picture: 16:9 / as broadcast |
