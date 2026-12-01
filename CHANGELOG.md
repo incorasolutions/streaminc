@@ -9,6 +9,19 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.49.0 (2026-12-01): everything kept on the box, loads instantly; the bottom of pages fully visible (Pi)
+
+- **Pictures and information kept on the box** (`/var/lib/streaminc/cache`; on streamincOS the data partition, kept
+  across restarts and updates): posters, backgrounds, photos and covers (the bridge's and the internet's) are saved
+  the first time they show and then load from the box (up to 3 GB, the oldest go first). Cast, ratings, More like
+  this, reviews, people and albums come from the box for 3 days; the library, Home's rows and title pages ask the
+  bridge first and use the box's copy when the bridge is slow or away.
+- **The library is pre-loaded**: after the box starts it quietly fetches every title's poster, background and
+  details, a little at a time, so even titles never opened load instantly.
+- **Bottom of pages**: the episode page (from Continue watching) has the series' Details at the end and scrolls all
+  the way down on its last row; Home, Music and the searches have room under their last row, so it shows whole.
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.48.0 (2026-12-01): ratings everywhere; a richer episode page; All episodes lands on the episode (Pi)
 
 - **Ratings**: IMDb, Rotten Tomatoes, Metacritic, Letterboxd… (the bridge's MDBList key) and TMDB as badges — on the

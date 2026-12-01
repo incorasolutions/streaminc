@@ -84,6 +84,7 @@ FocusScope {
     ListView {
         id: rows
         objectName: "musicRows"
+        footer: Item { width: 1; height: 260 }     // room under the last row: it shows whole
         anchors { left: parent.left; right: parent.right; top: head.bottom; topMargin: 30; bottom: parent.bottom }
         clip: true
         model: page.sects

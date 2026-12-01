@@ -51,6 +51,7 @@ FocusScope {
     }
     ListView {
         id: rows
+        footer: Item { width: 1; height: 260 }     // room under the last row: it shows whole
         x: 870; y: 50; width: 1920 - 870; height: 1080 - 50
         clip: true; spacing: 10
         highlightRangeMode: ListView.StrictlyEnforceRange; preferredHighlightBegin: 0; preferredHighlightEnd: 100

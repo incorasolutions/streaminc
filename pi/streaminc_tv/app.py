@@ -112,6 +112,12 @@ def main(argv: list[str] | None = None) -> int:
     player = Player(os.environ.get("XDG_RUNTIME_DIR") or folder())
     from . import ytdlp
     ytdlp.refresh_in_background(folder())     # trailers: an up-to-date yt-dlp (weekly)
+    from .cache import Cache                  # pictures and information kept on the box: everything loads instantly
+    import threading
+    box_cache = Cache(folder())
+    bridge.cache = box_cache
+    backend.cache = box_cache
+    threading.Thread(target=box_cache.prune, daemon=True).start()
 
     engine = QQmlApplicationEngine()
     win = load(engine, backend, player)

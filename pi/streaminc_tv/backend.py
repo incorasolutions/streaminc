@@ -12,6 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
 
+from . import cache as cache_mod
+
 from . import VERSION
 from .bridge import Bridge, BridgeError, home_url
 
@@ -93,8 +95,45 @@ class Backend(QObject):
         self._live.discard(reply)
         reply.deleteLater()
 
+    cache = None                      # cache.Cache (set at start): information kept on the box
+
+    def _cache_key(self, path: str) -> str:
+        return (getattr(self.bridge, "profile", "") or "") + " " + path
+
+    def _fetch_meta(self, path: str):
+        """For pre-loading: ask the bridge unless the box has a fresh copy; keep it."""
+        key = self._cache_key(path)
+        if self.cache.meta_get(key, cache_mod.META_MAX_AGE) is not None:
+            return
+        self.cache.meta_put(key, self.bridge.call("GET", path, timeout=45))
+
+    def _cached_get(self, path: str, kind: str) -> Reply:
+        key = self._cache_key(path)
+        if kind == "cache":
+            fresh = self.cache.meta_get(key, cache_mod.META_MAX_AGE)
+            if fresh is not None:
+                return self._run(lambda: fresh)
+
+        def go():
+            try:
+                r = self.bridge.call("GET", path, timeout=45 if kind == "cache" else 20)
+            except BridgeError:
+                old = self.cache.meta_get(key)          # the bridge is slow or away: the box's copy
+                if old is not None:
+                    return old
+                raise
+            self.cache.meta_put(key, r)
+            if path == "/api/library" and isinstance(r, dict):   # pre-load the library's pictures and details
+                self.cache.warm(r, self.bridge.fetch_image, self._fetch_meta)
+            return r
+        return self._run(go)
+
     @Slot(str, str, str, result=QObject)
     def request(self, method: str, path: str, body: str = "") -> Reply:
+        if method == "GET" and self.cache is not None and "/releases" not in path:
+            kind = self.cache.kind(path)
+            if kind:
+                return self._cached_get(path, kind)
         data = json.loads(body) if body else None
         # release searches ask every indexer (a whole season can take minutes; the bridge gives up at 170 s)
         slow = method != "GET" or "/releases" in path

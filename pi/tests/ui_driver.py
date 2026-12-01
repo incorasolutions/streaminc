@@ -29,6 +29,9 @@ store.set(bridgeUrl=URL, apiKey="k")
 bridge = Bridge(store)
 relay = Relay(bridge)
 backend = Backend(bridge, "Test box")
+from streaminc_tv.cache import Cache  # noqa: E402
+box_cache = Cache(OUT)                     # as on the box: pictures and information kept, the library pre-loaded
+bridge.cache = backend.cache = box_cache
 player = Player(OUT)
 engine = QQmlApplicationEngine()
 errors = []
@@ -175,7 +178,10 @@ steps = [
                     check("resume offered at 9:55", abs((nav.property("currentItem").property("resumeAt") or 0) - 595) < 1, nav.property("currentItem").property("resumeAt")),
                     shot("12b-continue-episode"))),
     (1200, lambda: check("episode page rows: the season, cast & crew, more like this", page_rows() == ["Season 1", "Cast & crew", "More like this"], page_rows())),
-    (0, lambda: (key(Qt.Key_Right, 3), key(Qt.Key_Return))),                                # All episodes
+    (0, lambda: key(Qt.Key_Down, 3)),                                                        # down to More like this, the last row
+    (1200, lambda: (check("episode page: the last row and the details fully visible", details_end_y() + 40 <= 1080, details_end_y()),
+                    shot("12d-episode-bottom"), key(Qt.Key_Up, 3))),
+    (800, lambda: (key(Qt.Key_Right, 3), key(Qt.Key_Return))),                              # All episodes
     (2500, lambda: (check("all episodes: straight to the season's list", page() == "EpisodesPage", page()),
                     check("on the episode from Continue watching", nav.property("currentItem").property("at") == 1, nav.property("currentItem").property("at")),
                     shot("12c-all-episodes"), key(Qt.Key_Escape))),
@@ -255,6 +261,7 @@ steps = [
     (900, lambda: (shot("26-details-end"), check("details at the bottom fully visible", details_end_y() + 40 <= 1080, details_end_y()))),
     (0, lambda: key(Qt.Key_Up, 12)),                                                                      # all the way back up
     (900, lambda: (shot("27-details-top"), check("back at the top: the title is in view", page_scroll() == 0, page_scroll()))),
+    (0, lambda: check("pictures kept on the box", len(os.listdir(box_cache.img_dir)) >= 5, len(os.listdir(box_cache.img_dir)))),
     (800, lambda: app.quit()),
 ]
 

@@ -48,6 +48,12 @@ FocusScope {
             if (l) for (var k = 0; k < items.length; k++) if (items[k].ep && items[k].ep.id === page.target.id) { l.currentIndex = k; l.positionViewAtIndex(k, ListView.Center) }
         })
     }
+    function facts() {
+        var m = meta || {}, s0 = series || {}, e = ep || {}
+        return [["Episode aired", e.airDate || ""], ["Series", [s0.year || "", s0.network || ""].filter(function (x) { return x !== "" }).join(" · ")],
+                ["Seasons", m.seasons ? String(m.seasons) : ""], ["Status", m.status || ""], ["Next episode", m.nextEpisode || ""],
+                ["Studio", (m.studios || []).join(", ")], ["IMDb", m.imdbId || s0.imdbId || ""]].filter(function (f) { return f[1] !== "" })
+    }
     function extra() { return { year: ep && ep.airDate ? String(ep.airDate).slice(0, 4) : (series && series.year ? String(series.year) : ""), overview: ep ? ep.overview || "" : "" } }
     function open(it) {
         if (it.kind === "episode") {
@@ -75,9 +81,10 @@ FocusScope {
     Flickable {
         id: scroller
         anchors.fill: parent
-        contentHeight: body.height + 200
+        contentHeight: body.height + 260
         interactive: false
         Behavior on contentY { NumberAnimation { duration: 200 } }
+        function toEnd() { contentY = Math.max(0, contentHeight - height) }
         function show(item) {
             var y = item.mapToItem(body, 0, 0).y
             if (y + item.height + 60 > contentY + height) contentY = Math.min(contentHeight - height, y + item.height + 60 - height)
@@ -135,8 +142,23 @@ FocusScope {
                     onActivated: (item) => page.open(item)
                     Keys.onUpPressed: page.step(index, -1)
                     Keys.onDownPressed: page.step(index, 1)
-                    onActiveFocusChanged: if (activeFocus) scroller.show(mr)
+                    onActiveFocusChanged: if (activeFocus) { if (index === page.rows.length - 1) scroller.toEnd(); else scroller.show(mr) }
                 }
+            }
+            // the series' details at the bottom (and room under them)
+            Column {
+                x: Theme.edge; spacing: 8
+                visible: page.facts().length > 0
+                Text { text: "Details"; color: Theme.textBody; font.pixelSize: 32; font.weight: Font.DemiBold }
+                Repeater {
+                    model: page.facts()
+                    Row {
+                        spacing: 20
+                        Text { width: 260; text: modelData[0]; color: Theme.muted; font.pixelSize: 24 }
+                        Text { width: 1300; text: modelData[1]; color: Theme.textBody; font.pixelSize: 24; wrapMode: Text.Wrap }
+                    }
+                }
+                Item { objectName: "detailsEnd"; width: 1; height: 1 }      // the last line's end (tests)
             }
         }
     }

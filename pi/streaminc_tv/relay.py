@@ -31,6 +31,9 @@ class Relay:
                     self.send_error(404)
                     return
                 path = self.path[len(prefix):]
+                if path.startswith("/_img?u="):          # a picture: fetched once, kept on the box
+                    self._picture(path, head)
+                    return
                 headers = relay.bridge.headers()
                 if self.headers.get("Range"):
                     headers["Range"] = self.headers["Range"]
@@ -48,6 +51,34 @@ class Relay:
                                 self.wfile.write(chunk)
                 except (httpx.HTTPError, BrokenPipeError, ConnectionResetError):
                     pass
+                self.close_connection = True
+
+            def _picture(self, path: str, head: bool) -> None:
+                from urllib.parse import unquote
+                key = unquote(path[len("/_img?u="):])
+                cache = relay.bridge.cache
+                try:
+                    if cache is not None and cache.has_img(key):
+                        with open(cache.img_file(key), "rb") as fh:
+                            data = fh.read()
+                    else:
+                        data = relay.bridge.fetch_image(key)
+                        if cache is not None:
+                            cache.save_img(key, data)
+                except Exception:  # noqa: BLE001
+                    self.send_error(404)
+                    self.close_connection = True
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg" if not data.startswith(b"\x89PNG") else "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if not head:
+                    try:
+                        self.wfile.write(data)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
                 self.close_connection = True
 
             def do_GET(self):

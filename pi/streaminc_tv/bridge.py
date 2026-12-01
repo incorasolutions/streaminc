@@ -141,11 +141,30 @@ class Bridge:
             raise BridgeError(_detail(r), r.status_code)
         return r.json() if r.content else {}
 
+    cache = None                      # cache.Cache, set at start (pictures and information kept on the box)
+
     def asset(self, path: str | None) -> str:
-        """Pictures: internet addresses as they are; the bridge's own paths through the local relay (key + cert)."""
+        """Pictures: from the box when it has them (instant); else through the local relay, which keeps a copy.
+        Without the box's cache: internet addresses as they are, the bridge's own paths through the relay."""
         if not path:
             return ""
+        if self.cache is not None:
+            if self.cache.has_img(path):
+                return "file://" + self.cache.img_file(path)
+            from urllib.parse import quote
+            return self.relay_url("/_img?u=" + quote(path, safe=""))
         return path if path.startswith("http") else self.relay_url(path)
+
+    def fetch_image(self, key: str) -> bytes:
+        """A picture's bytes: an internet address directly, a bridge path with this box's key and certificate."""
+        if key.startswith("http"):
+            r = httpx.get(key, timeout=20, follow_redirects=True)
+        else:
+            r = self.http().get(self.base() + key, headers=self.headers(), timeout=20)
+        r.raise_for_status()
+        if not r.headers.get("content-type", "image/").startswith("image/"):
+            raise ValueError("not a picture")
+        return r.content
 
     relay_url = staticmethod(lambda path: path)   # replaced by the relay once it runs (see relay.py)
 

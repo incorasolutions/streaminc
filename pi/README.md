@@ -130,6 +130,10 @@ turn it on. A USB or Bluetooth remote/keyboard works as well.
 
 ## Good to know
 
+- **Everything loads instantly**: pictures and information are kept on the box (`/var/lib/streaminc/cache`, on
+  streamincOS the data partition): pictures once shown (up to 3 GB, the oldest go first), details for 3 days, and
+  the whole library pre-loaded quietly after the box starts. If the bridge is slow or away, the box's copy shows.
+
 - This box's settings, its key and its certificate are in `/var/lib/streaminc` (only the `streaminc` user can
   read them). Removing or even purging the package keeps them.
 - "Unpair this box" in Settings forgets the bridge **on this box only**; nothing on the server is touched.

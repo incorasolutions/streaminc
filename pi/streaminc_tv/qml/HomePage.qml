@@ -103,6 +103,7 @@ FocusScope {
     ListView {
         id: list
         objectName: "homeRows"
+        footer: Item { width: 1; height: 260 }     // room under the last row: it shows whole
         focus: true
         anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: 470; bottom: parent.bottom }
         clip: true
