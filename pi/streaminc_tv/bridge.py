@@ -124,7 +124,8 @@ class Bridge:
         return self._client
 
     def headers(self) -> dict:
-        h = {"X-Api-Key": self.key}
+        # pictures from the bridge's metadata folder (Emby-style), not the internet (older bridges ignore it)
+        h = {"X-Api-Key": self.key, "X-Streaminc-Images": "bridge"}
         if self.profile:
             h["X-Streaminc-Profile"] = self.profile
         return h

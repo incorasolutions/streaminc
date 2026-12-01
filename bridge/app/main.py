@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from . import chapters as chap
@@ -40,10 +40,11 @@ from . import audio, quality
 from . import profiles as profiles_mod
 from . import watch as watch_mod
 from . import appupdates
+from . import metastore
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "0.44.0"
+VERSION = "0.50.0"
 from contextlib import asynccontextmanager
 
 
@@ -53,14 +54,44 @@ async def _lifespan(_app):
     await _start_gate()       # secure connection (TLS gate), defined further down
     duck_task = asyncio.create_task(_duckdns_loop())
     apps_task = asyncio.create_task(_app_updates_loop())
+    meta_task = asyncio.create_task(_metadata_loop())
     yield
     duck_task.cancel()
     apps_task.cancel()
+    meta_task.cancel()
     if _gate is not None:
         await _gate.stop()
 
 
 app = FastAPI(title="Streaminc bridge", version=VERSION, lifespan=_lifespan)
+
+
+def _metastore():
+    """The library's metadata folder on the bridge (None when it can't be made, e.g. a read-only /config)."""
+    try:
+        st = metastore.get()
+    except OSError:
+        return None
+    discovery.Tmdb.disk = st
+    return st
+
+
+_metastore()
+
+
+@app.middleware("http")
+async def _pictures_from_the_bridge(request: Request, call_next):
+    """Devices that ask for it (X-Streaminc-Images: bridge — the TV box) get picture addresses on the bridge (/img/…),
+    served from its metadata folder; the others keep the internet addresses."""
+    response = await call_next(request)
+    if (request.headers.get("x-streaminc-images") != "bridge" or not request.url.path.startswith("/api/")
+            or not response.headers.get("content-type", "").startswith("application/json") or metastore.store is None):
+        return response
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    text = metastore.to_bridge(body.decode("utf-8"))
+    headers = {k: v for k, v in response.headers.items() if k.lower() != "content-length"}
+    return Response(content=text.encode("utf-8"), status_code=response.status_code, headers=headers,
+                    media_type="application/json")
 
 
 
@@ -1152,6 +1183,85 @@ async def detect_episode_season(episode_id: int):
     if not queue_season(e["seriesId"], e["seasonNumber"], force=True):
         raise HTTPException(409, "Automatic detection is off or ffmpeg is missing on the bridge")
     return {"queued": True}
+
+
+# --------------------------------------------------------------------------- library metadata (Emby-style)
+
+@app.get("/img/{source}/{rest:path}", dependencies=auth)
+async def bridge_picture(source: str, rest: str):
+    """A picture from the bridge's metadata folder (fetched from the internet once)."""
+    st = metastore.store
+    path = await st.image(source, rest) if st is not None else None
+    if not path:
+        raise HTTPException(404, "No such picture")
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.get("/api/metadata/status", dependencies=auth)
+async def metadata_status():
+    st = metastore.store
+    if st is None:
+        return {"enabled": False}
+    return {"enabled": True, **st.scan, "folder": st.root}
+
+
+@app.post("/api/metadata/scan", dependencies=auth)
+async def metadata_scan_now():
+    if metastore.store is None or metastore.store.scan["running"]:
+        return {"started": False}
+    asyncio.create_task(_scan_library())
+    return {"started": True}
+
+
+async def _scan_library() -> None:
+    """Every movie and series: its details, cast, ratings and pictures (poster, background, cast photos, episode
+    stills) into the bridge's metadata folder — like Emby's library scan. A little at a time."""
+    st = metastore.store
+    if st is None or st.scan["running"]:
+        return
+    st.scan.update(running=True, done=0, total=0, error="")
+    try:
+        movies = await radarr.get("/movie") if radarr.enabled else []
+        series = await sonarr.get("/series") if sonarr.enabled else []
+        st.scan["total"] = len(movies or []) + len(series or [])
+        for m in movies or []:
+            try:
+                await st.keep_pictures(m.get("images"))
+                if tmdb.enabled and m.get("tmdbId"):
+                    await st.keep_pictures(await tmeta.movie_meta(tmdb, m["tmdbId"]))
+            except Exception:  # noqa: BLE001
+                pass
+            st.scan["done"] += 1
+            await asyncio.sleep(0.2)
+        for x in series or []:
+            try:
+                await st.keep_pictures(x.get("images"))
+                eps = await sonarr.get("/episode", seriesId=x["id"], includeImages="true")
+                await st.keep_pictures([e.get("images") for e in eps or []])
+                tid = x.get("tmdbId") or (await tmeta.tv_tmdb_id(tmdb, x["tvdbId"]) if tmdb.enabled and x.get("tvdbId") else None)
+                if tmdb.enabled and tid:
+                    await st.keep_pictures(await tmeta.tv_meta(tmdb, tid))
+            except Exception:  # noqa: BLE001
+                pass
+            st.scan["done"] += 1
+            await asyncio.sleep(0.2)
+        st.scan["at"] = time.time()
+    except Exception as e:  # noqa: BLE001
+        st.scan["error"] = str(e)[:200]
+    finally:
+        st.scan["running"] = False
+
+
+async def _metadata_loop() -> None:
+    """The library scan: a minute after the bridge starts, then every night at about 03:30."""
+    if _metastore() is None:
+        return
+    await asyncio.sleep(60)
+    while True:
+        await _scan_library()
+        now = time.localtime()
+        wait = ((3 - now.tm_hour) % 24) * 3600 + (30 - now.tm_min) * 60
+        await asyncio.sleep(wait if wait > 3600 else wait + 86400)
 
 
 # --------------------------------------------------------------------------- music (Subsonic: aurral, Navidrome…)

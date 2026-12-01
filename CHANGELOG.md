@@ -9,6 +9,19 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.50.0 (2026-12-01): the library's metadata kept on the bridge, like Emby (bridge + Pi)
+
+- **Bridge: a metadata folder like Emby's** (`/config/metadata`, next to settings.json): every TMDB answer (details,
+  cast, ratings, More like this, reviews, people…) and every picture (posters, backgrounds, cast photos, episode
+  stills from TMDB / TheTVDB) is kept on the server. TMDB answers survive bridge restarts and are still used when
+  TMDB is slow or away; pictures are fetched from the internet once and then served by the bridge (`/img/…`).
+- **Library scan**: a minute after the bridge starts and every night at about 03:30 the bridge goes through every
+  movie and series and fetches all of it, a little at a time (a lot of data the first time, then only what's new).
+  The setup page has a **Library metadata** section with the progress and **Scan now**.
+- **The TV box gets its pictures from the bridge** (asked with a header; on top of the box's own copy). The TV,
+  phone, tablet and PC apps keep the internet addresses for now; they get the faster, saved TMDB answers.
+- The bridge program is now 0.50.0 (update it with the zip as usual); the phone, tablet, TV and PC apps stay 0.40.1.
+
 ## v0.49.1 (2026-12-01): pictures fast again; All episodes opens the series' page (Pi)
 
 - **Pictures load fast again**: in 0.49.0 every new internet picture went one by one through the box's relay, and

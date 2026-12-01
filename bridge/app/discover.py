@@ -69,18 +69,31 @@ class Tmdb:
     def enabled(self) -> bool:
         return bool(self.key)
 
+    disk = None   # metastore.Store: TMDB answers kept on the bridge's disk (survive restarts; used when TMDB is away)
+
     async def get(self, path: str, ttl: float = 6 * 3600, **params) -> Any:
-        key = path + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+        key = path + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items())) + "&lang=" + settings.tmdb_language
         hit = self._cache.get(key)
         if hit and hit[0] > time.time():
             return hit[1]
-        async with self._sem:
-            r = await self._client.get(
-                path, params={**self._params, "language": settings.tmdb_language, **params}
-            )
-        r.raise_for_status()
+        saved = self.disk.tmdb_get(key) if self.disk is not None else None
+        if saved and saved[0] > time.time():
+            self._cache[key] = saved
+            return saved[1]
+        try:
+            async with self._sem:
+                r = await self._client.get(
+                    path, params={**self._params, "language": settings.tmdb_language, **params}
+                )
+            r.raise_for_status()
+        except httpx.HTTPError:
+            if saved:                                  # TMDB slow or away: the bridge's copy
+                return saved[1]
+            raise
         data = r.json()
         self._cache[key] = (time.time() + ttl, data)
+        if self.disk is not None:
+            self.disk.tmdb_put(key, time.time() + ttl, data)
         return data
 
     def forget(self, prefix: str) -> int:

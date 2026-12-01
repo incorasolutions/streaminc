@@ -53,7 +53,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">v0.44.0</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">v0.50.0</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -230,6 +230,18 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
       <div><label>&nbsp;</label><button type="button" onclick="appsCheck()">Check now</button></div>
     </div>
     <div id="apps"></div>
+  </section>
+
+  <section>
+    <h2>Library metadata <span class="badge" id="b-meta">checking</span></h2>
+    <p class="hint">Like Emby: the details, cast, ratings and pictures (posters, backgrounds, cast photos, episode
+      stills) of every movie and series are kept in this bridge's <b>metadata</b> folder, next to settings.json. The
+      library is scanned a minute after the bridge starts and every night at about 03:30; TV boxes then get everything
+      from the bridge instead of the internet, and it still works when TMDB is slow or away.</p>
+    <div class="grid">
+      <div id="meta-status" class="hint">…</div>
+      <div><button type="button" onclick="metaScan()">Scan now</button></div>
+    </div>
   </section>
 
   <section>
@@ -530,6 +542,19 @@ function showApps(r){
   $("#apps").innerHTML = `<p class="hint">${r.checked ? "Last check " + new Date(r.checked * 1000).toLocaleString() + ": " : ""}${esc(r.message)}${r.release ? " (" + esc(r.release) + ")" : ""}</p>`
     + `<table>` + Object.entries(r.apps || {}).map(([k, a]) => `<tr><td>${esc(names[k] || k)}</td><td>${esc(a.versionName)}</td></tr>`).join("") + `</table>`;
 }
+async function metaStatus(){
+  try {
+    const m = await api("GET", "/api/metadata/status");
+    const b = document.getElementById("b-meta"), el = document.getElementById("meta-status");
+    if (!m.enabled) { b.textContent = "off"; el.textContent = "The metadata folder couldn't be made (is /config writable?)."; return; }
+    b.textContent = m.running ? "scanning" : (m.at ? "ready" : "waiting");
+    const when = m.at ? new Date(m.at * 1000).toLocaleString() : "not yet";
+    el.textContent = (m.running ? `Scanning: ${m.done} of ${m.total} titles · ` : `Last scan: ${when} · `) +
+      `${m.pictures} pictures fetched since the bridge started` + (m.error ? ` · ${m.error}` : "");
+    if (m.running) setTimeout(metaStatus, 3000);
+  } catch(e) {}
+}
+async function metaScan(){ try { await api("POST", "/api/metadata/scan"); } catch(e){} setTimeout(metaStatus, 500); }
 async function appsStatus(){ try { showApps(await api("GET", "/api/apps/status")); } catch(e){} }
 async function appsCheck(){ $("#apps").innerHTML = `<p class="hint">Checking GitHub…</p>`;
   try { await save(); showApps(await api("POST", "/api/apps/check")); } catch(e){ $("#apps").innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; } }
@@ -573,7 +598,7 @@ async function cancelInvite(code){ try { await api("POST", "/api/invites/" + cod
 async function setUser(id, changes){ try { await api("PUT", "/api/users/" + id, changes); users(); devices(); } catch(e){ $("#m-users").innerHTML = `<span class="bad">✗ ${e.message}</span>`; } }
 load();
 users();
-appsStatus();
+appsStatus(); metaStatus();
 devices();
 setTimeout(safety, 1500);
 </script>
