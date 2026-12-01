@@ -33,7 +33,7 @@ FocusScope {
             Text { text: api.profileName || "Menu"; color: chip.activeFocus ? Theme.navy950 : Theme.muted; font.pixelSize: 26; anchors.verticalCenter: parent.verticalCenter }
             Rectangle {
                 width: 52; height: 52; radius: 12; color: api.profileKids ? Theme.gold : Theme.accentDeep
-                Text { anchors.centerIn: parent; text: api.profileName ? api.profileName.charAt(0).toUpperCase() : "⏻"; color: "white"; font.pixelSize: 28; font.weight: Font.Bold }
+                Text { anchors.centerIn: parent; text: api.profileName ? api.profileName.charAt(0).toUpperCase() : "☰"; color: "white"; font.pixelSize: 28; font.weight: Font.Bold }
             }
         }
         Keys.onLeftPressed: buttons.items()[buttons.items().length - 1].forceActiveFocus()

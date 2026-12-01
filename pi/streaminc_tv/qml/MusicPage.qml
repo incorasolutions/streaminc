@@ -73,9 +73,9 @@ FocusScope {
             focus: true
             Btn { text: "⇄  Shuffle all"; primary: true
                   onClicked: app.get("/api/music/random?size=100", function (r) { app.playMusic(r.songs || [], 0) }) }
-            Btn { text: "⌕  Search"; onClicked: app.push("MusicSearchPage.qml") }
+            Btn { text: "🔍  Search"; onClicked: app.push("MusicSearchPage.qml") }
             Btn { text: "Artists"; onClicked: app.push("MusicGridPage.qml", { mode: "artists" }) }
-            Btn { text: "＋  Get new music"; visible: page.canGet; onClicked: app.push("MusicFindPage.qml") }
+            Btn { text: "+  Get new music"; visible: page.canGet; onClicked: app.push("MusicFindPage.qml") }
             Btn { text: "♪  Now playing"; visible: app.musicOn; onClicked: app.push("NowPlayingPage.qml") }
             Keys.onUpPressed: top.focusIt()
             Keys.onDownPressed: if (rows.count) rows.forceActiveFocus()

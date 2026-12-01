@@ -24,6 +24,17 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · os.0001 (2026-12-01): every symbol shows on the TV box ("NO GLYPH" gone)
+
+`1.0-v0001.s0001.t0000.m0000.b0002.os0001` — the TV box (Pi) and the bridge; the TV / phone / tablet / PC apps stay
+`…os0000` (unchanged).
+
+- **TV box**: 🔥 (Watch & burn), 🔊, ⏮ ⏭ ⏹ and a few others showed as a "NO GLYPH" box: a plain Raspberry Pi OS
+  only has the DejaVu fonts. The package now brings **Noto Color Emoji**, and the three symbols neither font has
+  (⌕ ⏻ ＋) are replaced (🔍 ☰ +). A test checks every symbol on the box's screens is covered.
+- `tools/version.py`: an **os.**-only release keeps the apps on the version they were built with (no update offered
+  for an app that didn't change).
+
 ## 1.0 · v.0001 s.0001 b.0002 (2026-12-01): 🔥 Watch & burn on every device
 
 `1.0-v0001.s0001.t0000.m0000.b0002.os0000` — all apps and the bridge.

@@ -103,3 +103,26 @@ def test_no_mouse_pointer_on_the_tv(tmp_path):
     svc = open(os.path.join(D, "streaminc-tv.service")).read()
     assert "Environment=XCURSOR_THEME=streaminc-blank" in svc
     assert "setOverrideCursor(QCursor(_Qt.BlankCursor))" in open(os.path.join(PI, "streaminc_tv", "app.py")).read()
+
+
+def test_fonts_for_every_symbol_on_the_screens():
+    """A plain Raspberry Pi OS only has DejaVu: 🔥 🔊 ⏮ ⏭ ⏹ ⏻ showed as "NO GLYPH". The package brings Noto's
+    symbols and colour emoji (also for the player's bar)."""
+    control = open(os.path.join(D, "control.in")).read()
+    assert "fonts-noto-color-emoji" in control
+    fonts = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"]
+    if not all(os.path.isfile(f) for f in fonts) or not shutil.which("fc-query"):
+        pytest.skip("DejaVu / Noto Color Emoji not installed here")
+    covered = []
+    for f in fonts:
+        for part in subprocess.run(["fc-query", "--format=%{charset}", f], capture_output=True, text=True).stdout.split():
+            a, _, b = part.partition("-")
+            covered.append((int(a, 16), int(b or a, 16)))
+    missing = set()
+    for root, _, files in os.walk(os.path.join(PI, "streaminc_tv")):
+        for name in files:
+            if name.endswith((".qml", ".py", ".lua")):
+                for ch in open(os.path.join(root, name), encoding="utf-8").read():
+                    if ord(ch) > 0x2000 and ord(ch) not in (0x200D, 0xFE0F) and not any(lo <= ord(ch) <= hi for lo, hi in covered):
+                        missing.add(f"U+{ord(ch):04X} {ch} ({name})")
+    assert not missing, sorted(missing)

@@ -56,6 +56,10 @@ def apply(d: dict) -> None:
     _sub("pi/streaminc_tv/__init__.py", r'VERSION = "[^"]*"', f'VERSION = "{F}"')
     _sub("bridge/app/main.py", r'\nVERSION = "[^"]*"', f'\nVERSION = "{F}"')
     _sub("bridge/app/setup_page.py", r'bridge <span class="badge">[^<]*</span>', f'bridge <span class="badge">{D}</span>')
+    # The TV / phone / tablet / PC apps keep the version they were last built with ("apps"): an os.-only release
+    # (the TV box's system part) doesn't rebuild them, and they must not offer an update that isn't there.
+    A = d.get("apps") or d
+    F, N = full(A), numeric(A)
     codes = d["androidCode"]
     for mod, key in (("app", "tv"), ("phone", "phone"), ("tablet", "tablet")):
         _sub(f"android/{mod}/build.gradle.kts", r"versionCode = \d+", f"versionCode = {codes[key]}")
@@ -66,7 +70,7 @@ def apply(d: dict) -> None:
     with open(vp, encoding="utf-8") as f:
         v = json.load(f)
     for k in v:
-        v[k]["versionName"] = F
+        v[k]["versionName"] = full(d) if k == "pi" else F           # the TV box (Pi) always carries the full version
     for k in ("tv", "phone", "tablet"):
         v[k]["versionCode"] = codes[k]
     with open(vp, "w", encoding="utf-8") as f:
@@ -82,8 +86,11 @@ def main(argv: list[str]) -> None:
             if k not in SECTIONS:
                 raise SystemExit(f"unknown section {k} (one of {', '.join(SECTIONS)})")
             d[k] = int(d[k]) + 1
-        if any(k in ("v", "s", "t", "m", "b") for k in argv[1:]):     # the Android apps change: a new build number
+        if any(k in ("v", "s", "t", "m", "b") for k in argv[1:]):     # the apps change: a new build number, rebuilt
             d["androidCode"] = {k: int(c) + 1 for k, c in d["androidCode"].items()}
+            d["apps"] = {k: d[k] for k in ("product",) + SECTIONS}
+        else:                                                          # os. only: the apps stay as they are
+            d.setdefault("apps", {k: (d[k] - 1 if k in argv[1:] else d[k]) for k in ("product",) + SECTIONS})
         with open(FILE, "w", encoding="utf-8") as f:
             json.dump(d, f, indent=2)
             f.write("\n")
