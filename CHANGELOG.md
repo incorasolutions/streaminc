@@ -9,6 +9,18 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.47.0 (2026-12-01): episodes from Continue watching open first; the top bar keeps the remote; smoother What to watch (Pi)
+
+- **Continue watching: an episode opens like a movie** instead of starting to play: the episode (season, number,
+  name, overview, how far you got) with **▶ Resume** at your place, **Play from start** (fell asleep?),
+  **Subtitles** and **All episodes**.
+- **The top bar keeps the remote**: opening Home, What to watch, Live TV or Music leaves the remote on that top-bar
+  button; ↓ goes into the page (on Home: its first row). Back from a title still returns to where you were.
+  Live TV also no longer pulls the remote into the channel list every minute.
+- **What to watch is smoother**: new titles are added to the end of the grid without touching the posters already
+  shown (no reloading pictures, no moving page), and they load three rows ahead of you.
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.46.0 (2026-12-01): episodes on their own page, names under posters, no lost remote on title pages (Pi)
 
 - **Series**: a season's episodes are on their own page (**OK on a season**), so the series page stays short:

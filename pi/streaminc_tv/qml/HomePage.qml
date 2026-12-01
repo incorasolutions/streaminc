@@ -44,15 +44,17 @@ FocusScope {
     function activate(row, item) {
         if (row.kind === "continue") {
             var w = item.entry, t = w.target
-            var resume = w.upNext ? 0 : Math.max(0, w.positionMs / 1000 - 5)
             if (t.kind === "movie") app.push("DetailsPage.qml", { kind: "movie", tmdbId: t.id })
-            else app.play(t, resume)
+            else app.push("EpisodeInfoPage.qml", { entry: w })     // like a movie: Resume, Play from start…
             return
         }
         app.openItem(item)
     }
     Component.onCompleted: load()
-    StackView.onActivated: { app.refreshWatch(build); list.forceActiveFocus() }
+    property bool opened: false
+    // opened from the top bar (or at start): the top bar keeps the remote, ↓ goes into the rows;
+    // back from a title: the rows, where you were
+    StackView.onActivated: { app.refreshWatch(build); if (opened) list.forceActiveFocus(); else { opened = true; top.focusIt() } }
 
     Image {
         id: backdrop
@@ -66,7 +68,7 @@ FocusScope {
     }
     Rectangle { anchors.fill: parent; gradient: Gradient { GradientStop { position: 0; color: "#80060C1C" } GradientStop { position: 0.55; color: "#F0060C1C" } GradientStop { position: 1; color: Theme.navy950 } } }
 
-    TopBar { id: top; current: "home"; Keys.onDownPressed: list.forceActiveFocus() }
+    TopBar { id: top; current: "home"; Keys.onDownPressed: { list.currentIndex = 0; list.forceActiveFocus() } }   // ↓ the first row
 
     Column {
         id: info

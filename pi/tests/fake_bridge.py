@@ -12,7 +12,8 @@ from fastapi.responses import FileResponse, Response
 
 app = FastAPI()
 CLIP = os.environ.get("STREAMINC_TEST_CLIP", "")
-STATE = {"watch": {"marks": {}, "progress": {}}, "auto": [], "status": {}, "profile": "main", "saved_sub": None, "grabs": [], "music_requests": [], "music_got": [], "music_played": []}
+STATE = {"watch": {"marks": {}, "progress": {"episode:1002": {"p": {"positionMs": 600000, "durationMs": 2700000, "updatedAt": 1,
+         "target": {"kind": "episode", "id": 1002, "title": "Breaking Bad · S1E2", "poster": "/img/1.png", "parentTvdbId": 81189}}}}}, "auto": [], "status": {}, "profile": "main", "saved_sub": None, "grabs": [], "music_requests": [], "music_got": [], "music_played": []}
 COLORS = [(90, 134, 230), (230, 115, 90), (90, 192, 140), (230, 184, 90), (180, 90, 230), (90, 200, 230)]
 
 

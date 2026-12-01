@@ -11,16 +11,18 @@ FocusScope {
     property string decade: ""
     property string rating: ""
     property string service: ""
-    property var items: []
+    property var items: []                  // the titles (added to, never replaced: posters on screen stay as they are)
+    ListModel { id: shown }                 // one entry per title, appended as pages come in
     property int pageNo: 0
     property int total: 1
     property bool loading: false
     property string error: ""
     property string picker: ""              // which filter list is open
 
-    Component.onCompleted: app.get("/api/explore/options", function (r) { page.o = r; if (r.sorts && r.sorts.length) page.sort = r.sorts[0].id; page.reload(); tabs.focusFirst() },
-                                   function (m) { page.error = m })
-    function reload() { items = []; pageNo = 0; total = 1; more() }
+    Component.onCompleted: { top.focusIt(); load0() }   // the top bar keeps the remote; ↓ the tabs, filters and titles
+    function load0() { app.get("/api/explore/options", function (r) { page.o = r; if (r.sorts && r.sorts.length) page.sort = r.sorts[0].id; page.reload() },
+                                   function (m) { page.error = m }) }
+    function reload() { items = []; shown.clear(); pageNo = 0; total = 1; more() }
     function more() {
         if (loading || pageNo >= total) return
         loading = true
@@ -29,12 +31,14 @@ FocusScope {
         var want = q.replace(/&page=\d+/, "")
         app.get("/api/explore" + q, function (r) {
             if (want !== ("?kind=" + kind + "&sort=" + sort + (genre ? "&genre=" + genre : "") + (decade ? "&decade=" + decade : "") + (rating ? "&rating=" + rating : "") + (service ? "&service=" + service : ""))) { loading = false; return }   // filters changed meanwhile
-            var seen = {}, out = items.slice()
-            out.forEach(function (x) { seen[x.type + x.tmdbId] = 1 })
-            ;(r.items || []).forEach(function (x) { if (!seen[x.type + x.tmdbId]) { seen[x.type + x.tmdbId] = 1; out.push(x) } })
-            var keep = grid.currentIndex, more = items.length > 0    // more titles: stay where you are (no jump to the top)
-            items = out; pageNo = r.page || pageNo + 1; total = r.totalPages || 1; loading = false; error = ""
-            if (more && keep >= 0) { grid.currentIndex = keep; grid.positionViewAtIndex(keep, GridView.Contain) }
+            var seen = {}
+            items.forEach(function (x) { seen[x.type + x.tmdbId] = 1 })
+            ;(r.items || []).forEach(function (x) {
+                if (seen[x.type + x.tmdbId]) return
+                seen[x.type + x.tmdbId] = 1
+                items.push(x); shown.append({ i: items.length - 1 })   // only new posters appear; nothing else moves
+            })
+            pageNo = r.page || pageNo + 1; total = r.totalPages || 1; loading = false; error = ""
         }, function (m) { loading = false; error = m })
     }
     function choices(which) {
@@ -79,7 +83,7 @@ FocusScope {
     }
     Text {
         x: Theme.edge; y: head.y + head.height + 40; color: page.error ? Theme.softRed : Theme.muted; font.pixelSize: 30
-        visible: page.items.length === 0
+        visible: shown.count === 0
         text: page.error ? "Couldn't load: " + page.error : page.loading || !page.o ? "Loading…" : "Nothing matches these filters."
     }
     GridView {
@@ -87,18 +91,19 @@ FocusScope {
         x: Theme.edge - 10; y: head.y + head.height + 24; width: 1920 - 2 * Theme.edge + 20; height: 1080 - y
         clip: true
         cellWidth: 254; cellHeight: 470
-        model: page.items
+        model: shown
         highlightMoveDuration: 150
         preferredHighlightBegin: 30; preferredHighlightEnd: 480; highlightRangeMode: GridView.ApplyRange
         delegate: Item {
             width: grid.cellWidth; height: grid.cellHeight
+            property var t: page.items[model.i]
             Poster {
-                x: 17; y: 20; item: modelData
+                x: 17; y: 20; item: parent.t
                 focused: parent.GridView.isCurrentItem && grid.activeFocus
-                caption: [modelData.year || "", modelData.rating ? "★ " + modelData.rating : "", modelData.hasFile ? "● on disk" : ""].filter(function (x) { return x !== "" }).join("  ")
+                caption: !parent.t ? "" : [parent.t.year || "", parent.t.rating ? "★ " + parent.t.rating : "", parent.t.hasFile ? "● on disk" : ""].filter(function (x) { return x !== "" }).join("  ")
             }
         }
-        onCurrentIndexChanged: if (currentIndex >= count - 14) page.more()
+        onCurrentIndexChanged: if (currentIndex >= count - 21) page.more()    // three rows ahead: there before you are
         Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.openItem(page.items[currentIndex]); e.accepted = true } }
         Keys.onUpPressed: (e) => { if (currentIndex < Math.floor(width / cellWidth)) filters.focusFirst(); else moveCurrentIndexUp() }
     }

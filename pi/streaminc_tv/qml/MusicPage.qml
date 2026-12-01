@@ -11,9 +11,9 @@ FocusScope {
     readonly property bool canGet: app.features.musicRequests === true
 
     Component.onCompleted: {
+        top.focusIt()                        // the top bar keeps the remote; ↓ the buttons and rows
         app.get("/api/music/home", function (h) {
             page.home = h; page.message = h && h.enabled === false ? "Music isn't set up. On the bridge setup page, fill in \"Music\"." : ""
-            br.focusFirst()
         }, function (m) { page.message = m })
         if (canGet) {
             app.get("/api/music/discover", function (d) { page.disc = d }, function () {})

@@ -8,7 +8,7 @@ import urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 os.environ.setdefault("QSG_RENDER_LOOP", "basic")
 
-from PySide6.QtCore import QObject, Qt, QTimer  # noqa: E402
+from PySide6.QtCore import QMetaObject, QObject, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 import PySide6.QtQuick  # noqa: E402,F401  (the tests read Qt Quick items from Python)
@@ -60,6 +60,15 @@ def shot(name):
 def key(k, n=1):
     for _ in range(n):
         QTest.keyClick(win, k)
+
+
+def focus_in_top_bar():
+    f = win.activeFocusItem()
+    while f is not None:
+        if f.metaObject().className().startswith("TopBar"):
+            return True
+        f = f.parentItem()
+    return False
 
 
 def explore_index():
@@ -123,7 +132,7 @@ steps = [
     (800, lambda: (check("switch profile", page() == "ProfilesPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),
     (600, lambda: (shot("04-pin"), key(Qt.Key_1), key(Qt.Key_2), key(Qt.Key_3), key(Qt.Key_4))),   # PIN for Main
     (1500, lambda: (check("main after PIN", page() == "HomePage" and not backend.profileKids, backend.profileName), shot("05-home"))),
-    (0, lambda: key(Qt.Key_Return)),                                                         # first row, first item: Wanted (recently added)
+    (0, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Return))),                                  # the top bar keeps the remote: ↓ Continue watching, ↓ Recently added, OK
     (1500, lambda: (check("details", page() == "DetailsPage", page()), shot("06-details"))),
     (0, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                    # Subtitles
     (1500, lambda: (check("subtitles page", page() == "SubtitlesPage", page()), shot("08-subtitles"), key(Qt.Key_Down), key(Qt.Key_Return))),
@@ -151,6 +160,12 @@ steps = [
     (1500, lambda: check("back again", page() == "DetailsPage", page())),
     (0, lambda: key(Qt.Key_Escape)),                                                         # Home
     (1500, lambda: (check("continue watching row", [r["title"] for r in rows()][:1] == ["Continue watching"], [r["title"] for r in rows()]), shot("12-home-continue"))),
+    # an episode in Continue watching opens like a movie: Resume / Play from start (it doesn't just start playing)
+    (0, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Down))),                                     # top bar, ↓ Continue watching
+    (600, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                  # its 2nd: the episode
+    (1500, lambda: (check("episode opens like a movie", page() == "EpisodeInfoPage" and not player.property("running"), page()),
+                    check("resume offered at 9:55", abs((nav.property("currentItem").property("resumeAt") or 0) - 595) < 1, nav.property("currentItem").property("resumeAt")),
+                    shot("12b-continue-episode"), key(Qt.Key_Escape))),
     (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right), key(Qt.Key_Return))),                    # Search
     (800, lambda: (check("search", page() == "SearchPage", page()), [key(k) for k in (Qt.Key_B, Qt.Key_R, Qt.Key_E, Qt.Key_A, Qt.Key_K)])),
     (1500, lambda: (shot("13-search"), check("search results", "Breaking Bad" in json.dumps(var(nav.property("currentItem").property("results"))), ""), key(Qt.Key_Down, 6), key(Qt.Key_Right, 5), key(Qt.Key_Return))),
@@ -172,14 +187,14 @@ steps = [
     (800, lambda: check("back up: the series' title in view", page_scroll() == 0, page_scroll())),
     (0, lambda: (key(Qt.Key_Escape), key(Qt.Key_Escape))),
     (1000, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 3), key(Qt.Key_Return))),               # Live TV
-    (1500, lambda: (check("live", page() == "LivePage", page()), shot("16-live"), key(Qt.Key_Return))),
+    (1500, lambda: (check("live", page() == "LivePage", page()), check("the top bar keeps the remote", focus_in_top_bar(), ""), shot("16-live"), key(Qt.Key_Down), key(Qt.Key_Return))),
     (3500, lambda: (check("live player", page() == "LivePlayerPage", page()), check("live plays", player.property("position") > 0.3, player.property("position")),
                     shot("17-live-player"), player.command(["playlist-next"]))),
     (3000, lambda: (check("channel down", backend.setting("liveChannel") == "c2", backend.setting("liveChannel")), key(Qt.Key_Escape))),
     (1500, lambda: (check("back from live", page() == "LivePage" and not player.property("running"), page()), key(Qt.Key_Escape))),
     # Music: Shuffle all plays (sound only), Made for you → Get playlist, an album → Play, a new release → get it
     (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Left, 7), key(Qt.Key_Right, 4), key(Qt.Key_Return))),          # top bar: Home, →→→→ Music
-    (2500, lambda: (check("music page", page() == "MusicPage", page()), shot("18-music"), key(Qt.Key_Return))),          # Shuffle all (focused first)
+    (2500, lambda: (check("music page", page() == "MusicPage", page()), shot("18-music"), key(Qt.Key_Down), key(Qt.Key_Return))),          # ↓ Shuffle all
     (3500, lambda: (check("now playing", page() == "NowPlayingPage", page()),
                     check("music plays", player.property("music") and player.property("running") and player.property("position") > 0.3, player.property("position")),
                     check("play counted", len(state()["music_played"]) >= 1, state()["music_played"]),
@@ -198,7 +213,8 @@ steps = [
     # What to watch: browse everything with filters; a title's page has the rows after Cast & crew
     (800, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Left, 7), key(Qt.Key_Right, 2), key(Qt.Key_Return))),
     (2500, lambda: (check("what to watch", page() == "ExplorePage" and len(var(nav.property("currentItem").property("items"))) > 0, page()),
-                    shot("23-what-to-watch"), key(Qt.Key_Right), key(Qt.Key_Return))),                       # Series
+                    check("what to watch: the top bar keeps the remote", focus_in_top_bar(), ""),
+                    shot("23-what-to-watch"), key(Qt.Key_Down), key(Qt.Key_Right), key(Qt.Key_Return))),      # ↓ Series
     (1500, lambda: (check("series explored", (state().get("explore") or [{}])[-1].get("kind") == "tv", state().get("explore")),
                     key(Qt.Key_Left), key(Qt.Key_Return))),                                                   # Movies
     # down the grid: more titles load as you go, and you stay where you are

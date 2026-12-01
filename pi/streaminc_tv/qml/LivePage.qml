@@ -10,10 +10,9 @@ FocusScope {
             loading = false; channels = d.channels || []
             var last = api.setting("liveChannel")
             for (var i = 0; i < channels.length; i++) if (channels[i].id === last) { list.currentIndex = i; break }
-            list.forceActiveFocus()
         }, function (m) { loading = false; app.toast(m) })
     }
-    Component.onCompleted: load()
+    Component.onCompleted: { load(); top.focusIt() }     // the top bar keeps the remote; ↓ the channels
     Timer { interval: 60000; repeat: true; running: true; onTriggered: page.load() }
     TopBar { id: top; current: "live"; Keys.onDownPressed: list.forceActiveFocus() }
     Text { visible: !page.loading && page.channels.length === 0; anchors.centerIn: parent; text: "No channels on Tvheadend."; color: Theme.muted; font.pixelSize: 30 }
