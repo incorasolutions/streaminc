@@ -9,6 +9,19 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.48.0 (2026-12-01): ratings everywhere; a richer episode page; All episodes lands on the episode (Pi)
+
+- **Ratings**: IMDb, Rotten Tomatoes, Metacritic, Letterboxd… (the bridge's MDBList key) and TMDB as badges — on the
+  home page for the title you're on (loaded once you stop moving, remembered), on movie and series pages, and on
+  the episode page.
+- **The episode page (from Continue watching) looks like a title's page**: the series' poster, year · network ·
+  genres · rating, a darker shade so the text reads well over the episode picture, and below: **the season's
+  episodes** (the one you're watching marked; OK on another opens it the same way), **Cast & crew** and
+  **More like this**.
+- **All episodes** opens the series straight on that season's list, with the remote on the episode
+  (e.g. S07E15).
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.47.0 (2026-12-01): episodes from Continue watching open first; the top bar keeps the remote; smoother What to watch (Pi)
 
 - **Continue watching: an episode opens like a movie** instead of starting to play: the episode (season, number,

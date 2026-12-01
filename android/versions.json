@@ -27,7 +27,7 @@
     "file": "Streaminc-linux.deb"
   },
   "pi": {
-    "versionName": "0.47.0",
+    "versionName": "0.48.0",
     "file": "Streaminc-pi.deb"
   }
 }

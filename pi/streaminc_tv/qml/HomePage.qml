@@ -79,7 +79,23 @@ FocusScope {
             text: info.m ? [info.m.year || "", (info.m.genres || []).slice(0, 3).join(" · "), info.m.rating ? "★ " + Number(info.m.rating).toFixed(1) : ""].filter(function (x) { return x !== "" }).join("   ") : ""
             color: Theme.gold; font.pixelSize: 26
         }
+        RatingsRow { meta: page.ratingsFor }
         Text { text: info.m ? (info.m.overview || "") : ""; color: Theme.textBody; font.pixelSize: 26; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; width: parent.width }
+        onMChanged: ratingsTimer.restart()
+    }
+    // the ratings of the title you're on: asked once you stop moving, remembered per title
+    property var ratingsFor: null
+    property var ratingsCache: ({})
+    Timer {
+        id: ratingsTimer; interval: 500
+        onTriggered: {
+            var m = info.m
+            if (!m || !m.tmdbId) { page.ratingsFor = null; return }
+            var key = (m.type === "series" ? "tv" : "movie") + "/" + m.tmdbId
+            if (page.ratingsCache[key]) { page.ratingsFor = page.ratingsCache[key]; return }
+            page.ratingsFor = null
+            app.get("/api/meta/" + key, function (r) { page.ratingsCache[key] = r; if (info.m === m) page.ratingsFor = r }, function () {})
+        }
     }
 
     Text { visible: page.loading && page.rows.length === 0; anchors.centerIn: parent; text: "Loading…"; color: Theme.muted; font.pixelSize: 32 }

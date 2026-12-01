@@ -62,6 +62,11 @@ def key(k, n=1):
         QTest.keyClick(win, k)
 
 
+def page_rows():
+    v = nav.property("currentItem").property("rows")
+    return [r["title"] for r in var(v)]
+
+
 def focus_in_top_bar():
     f = win.activeFocusItem()
     while f is not None:
@@ -132,6 +137,9 @@ steps = [
     (800, lambda: (check("switch profile", page() == "ProfilesPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),
     (600, lambda: (shot("04-pin"), key(Qt.Key_1), key(Qt.Key_2), key(Qt.Key_3), key(Qt.Key_4))),   # PIN for Main
     (1500, lambda: (check("main after PIN", page() == "HomePage" and not backend.profileKids, backend.profileName), shot("05-home"))),
+    (0, lambda: key(Qt.Key_Down, 2)),                                                        # onto Recently added: its ratings show
+    (1500, lambda: (check("ratings on the home page (IMDb, Rotten Tomatoes, TMDB)", "Rotten Tomatoes" in json.dumps(var(nav.property("currentItem").property("ratingsFor")) or {}), ""),
+                    shot("05b-home-ratings"), key(Qt.Key_Up, 2))),
     (0, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Return))),                                  # the top bar keeps the remote: ↓ Continue watching, ↓ Recently added, OK
     (1500, lambda: (check("details", page() == "DetailsPage", page()), shot("06-details"))),
     (0, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                    # Subtitles
@@ -165,7 +173,14 @@ steps = [
     (600, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                  # its 2nd: the episode
     (1500, lambda: (check("episode opens like a movie", page() == "EpisodeInfoPage" and not player.property("running"), page()),
                     check("resume offered at 9:55", abs((nav.property("currentItem").property("resumeAt") or 0) - 595) < 1, nav.property("currentItem").property("resumeAt")),
-                    shot("12b-continue-episode"), key(Qt.Key_Escape))),
+                    shot("12b-continue-episode"))),
+    (1200, lambda: check("episode page rows: the season, cast & crew, more like this", page_rows() == ["Season 1", "Cast & crew", "More like this"], page_rows())),
+    (0, lambda: (key(Qt.Key_Right, 3), key(Qt.Key_Return))),                                # All episodes
+    (2500, lambda: (check("all episodes: straight to the season's list", page() == "EpisodesPage", page()),
+                    check("on the episode from Continue watching", nav.property("currentItem").property("at") == 1, nav.property("currentItem").property("at")),
+                    shot("12c-all-episodes"), key(Qt.Key_Escape))),
+    (1000, lambda: key(Qt.Key_Escape)),                                                      # the series page
+    (1000, lambda: key(Qt.Key_Escape)),                                                      # the episode page → Home
     (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right), key(Qt.Key_Return))),                    # Search
     (800, lambda: (check("search", page() == "SearchPage", page()), [key(k) for k in (Qt.Key_B, Qt.Key_R, Qt.Key_E, Qt.Key_A, Qt.Key_K)])),
     (1500, lambda: (shot("13-search"), check("search results", "Breaking Bad" in json.dumps(var(nav.property("currentItem").property("results"))), ""), key(Qt.Key_Down, 6), key(Qt.Key_Right, 5), key(Qt.Key_Return))),

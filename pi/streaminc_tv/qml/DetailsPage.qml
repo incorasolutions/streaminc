@@ -12,6 +12,7 @@ FocusScope {
     property var status: null          // the movie's (or the chosen episode's) download status
     property var waiting: null         // target we wait for (Download & play)
     property int season: -1
+    property int openAtEpisode: 0      // from an episode's page: go straight to its season's list, on that episode
     property string error: ""
 
     function target() {
@@ -38,6 +39,7 @@ FocusScope {
                 if (season < 0) season = ss.length ? ss[0].seasonNumber : (s.seasons && s.seasons.length ? s.seasons[0].seasonNumber : 0)
                 // Continue where you were: the season of the last episode in progress.
                 Qt.callLater(page.focusTop)       // the buttons, or the seasons when a series has no buttons
+                if (page.openAtEpisode) { var oe = page.openAtEpisode; page.openAtEpisode = 0; Qt.callLater(function () { app.push("EpisodesPage.qml", { host: page, focusId: oe }) }) }
                 if (tmdbId) app.get("/api/meta/tv/" + tmdbId, function (m) { meta = m }, function () {})
             }, function (msg) { error = msg })
         }
@@ -217,6 +219,7 @@ FocusScope {
                 text: !page.d ? "" : [page.d.year || "", page.d.runtime ? page.d.runtime + " min" : "", page.d.certification || "", page.d.network || "",
                        (page.d.genres || []).slice(0, 3).join(" · "), page.d.rating ? "★ " + Number(page.d.rating).toFixed(1) : ""].filter(function (x) { return x !== "" }).join("   ")
             }
+            RatingsRow { meta: page.meta }
             Text { visible: !!(page.meta && page.meta.tagline); text: page.meta ? page.meta.tagline : ""; color: Theme.muted; font.pixelSize: 28; font.italic: true }
             Text { text: page.d ? (page.d.overview || (page.meta ? page.meta.overview : "")) : ""; color: Theme.textBody; font.pixelSize: 28; wrapMode: Text.Wrap; width: 1200; maximumLineCount: 5; elide: Text.ElideRight }
             Text {

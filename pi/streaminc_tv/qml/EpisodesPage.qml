@@ -5,10 +5,13 @@ import QtQuick
 FocusScope {
     id: page
     property var host                       // the series page: its episodes and what OK / → do
+    property int focusId: 0                 // open on this episode (from Continue watching)
+    readonly property int at: list.currentIndex
     readonly property var eps: host ? host.seasonEpisodes() : []
     focus: true
     Component.onCompleted: {
-        var i = -1                                   // the one in progress, else the first not watched yet
+        var i = -1                                   // the one asked for, else the one in progress, else the first not watched yet
+        for (var f = 0; f < eps.length && focusId; f++) if (eps[f].id === focusId) i = f
         for (var k = 0; k < eps.length && i < 0; k++) if (app.progressOf("episode", eps[k].id)) i = k
         for (k = 0; k < eps.length && i < 0; k++) if (!app.watched("episode", eps[k].id)) i = k
         if (i < 0) i = 0

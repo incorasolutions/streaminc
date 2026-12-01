@@ -91,7 +91,10 @@ def meta(kind: str, tmdb: int):
             "crew": [{"id": 9339, "name": "Lana Wachowski", "role": "Director"}],
             "trailers": [{"key": "vKQi3bBA1y8", "name": "Official Trailer", "type": "Trailer"}],
             "companies": [{"id": 79, "name": "Village Roadshow", "network": False}],
-            "releaseDate": "1999-03-31", "studios": ["Warner Bros."], "imdbId": "tt0133093"}
+            "releaseDate": "1999-03-31", "studios": ["Warner Bros."], "imdbId": "tt0133093",
+            "tmdbRating": 8.2, "voteCount": 25000,
+            "ratings": [{"source": "imdb", "label": "IMDb", "value": 8.7, "display": "8.7"},
+                        {"source": "tomatoes", "label": "Rotten Tomatoes", "value": 88, "display": "88%"}]}
 
 
 @app.get("/api/similar/{kind}/{tmdb}")
