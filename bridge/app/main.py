@@ -41,10 +41,13 @@ from . import profiles as profiles_mod
 from . import watch as watch_mod
 from . import appupdates
 from . import metastore
+from . import burn as burn_mod
+from .prowlarr import Prowlarr, ProwlarrError
+from .deluge import Deluge, DelugeError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0000.s0000.t0000.m0000.b0001.os0000"
+VERSION = "1.0-v0001.s0001.t0000.m0000.b0002.os0000"
 from contextlib import asynccontextmanager
 
 
@@ -55,10 +58,12 @@ async def _lifespan(_app):
     duck_task = asyncio.create_task(_duckdns_loop())
     apps_task = asyncio.create_task(_app_updates_loop())
     meta_task = asyncio.create_task(_metadata_loop())
+    burn_task = asyncio.create_task(_burn_loop())
     yield
     duck_task.cancel()
     apps_task.cancel()
     meta_task.cancel()
+    burn_task.cancel()
     if _gate is not None:
         await _gate.stop()
 
@@ -130,9 +135,22 @@ def make_music_requests(s) -> mreq.AurralRequests:
 music_req = make_music_requests(settings)
 
 
+prowlarr2 = Prowlarr(settings.prowlarr2_url, settings.prowlarr2_key)
+deluge = Deluge(settings.deluge_url, settings.deluge_pass)
+burns = burn_mod.Burns()
+BurnClientError = (QbitError, DelugeError)
+
+
+def burn_dl():
+    """The burn download client: Deluge (with Prowlarr2) or the bridge's qBittorrent."""
+    return deluge if settings.burn_client == "deluge" else qbit
+
+
 def rebuild_clients() -> None:
     """Called after the setup page saves new settings: no restart needed."""
-    global radarr, sonarr, qbit, tmdb, mdblist, tvh, music, music_req
+    global radarr, sonarr, qbit, tmdb, mdblist, tvh, music, music_req, prowlarr2, deluge
+    prowlarr2 = Prowlarr(settings.prowlarr2_url, settings.prowlarr2_key)
+    deluge = Deluge(settings.deluge_url, settings.deluge_pass)
     radarr, sonarr, qbit, tmdb = make_clients(settings)
     mdblist = ext_ratings.MdbList(settings.mdblist_key)
     tvh = make_tvh(settings)
@@ -370,12 +388,13 @@ async def health(request: Request):
 def _features(u: dict | None) -> dict:
     """Optional add-ons that are on, for this account (invited users get what their invite allows)."""
     f = {"liveTv": tvh.enabled, "music": music.enabled, "musicRequests": music_req.enabled, "requests": True,
-         "audioLanguage": settings.audio_language}
+         "audioLanguage": settings.audio_language, "burn": prowlarr2.enabled and burn_dl().enabled}
     if u is not None:
         f["liveTv"] = f["liveTv"] and bool(u.get("liveTv"))
         f["music"] = f["music"] and bool(u.get("music"))
         f["requests"] = bool(u.get("canRequest"))
         f["musicRequests"] = f["musicRequests"] and f["music"] and f["requests"]
+        f["burn"] = f["burn"] and f["requests"]
     return f
 
 
@@ -1183,6 +1202,217 @@ async def detect_episode_season(episode_id: int):
     if not queue_season(e["seriesId"], e["seasonNumber"], force=True):
         raise HTTPException(409, "Automatic detection is off or ffmpeg is missing on the bridge")
     return {"queued": True}
+
+
+# --------------------------------------------------------------------------- Watch & burn (Prowlarr2)
+
+def _burn_key(kind: str, item_id: int) -> str:
+    if kind not in ("movie", "episode"):
+        raise HTTPException(404, "kind must be movie or episode")
+    return f"{kind}:{item_id}"
+
+
+async def _burn_query(kind: str, item_id: int) -> tuple[str, list[int], str, int | None, int | None]:
+    """What to search Prowlarr2 for: "Title Year" (movies) or "Series S01E02" (episodes)."""
+    if kind == "movie":
+        title, year = "", None
+        if tmdb.enabled:
+            d = await tmdb.get(f"/movie/{item_id}", ttl=7 * 86400)
+            title, year = d.get("title") or d.get("original_title") or "", (d.get("release_date") or "")[:4]
+        if not title and radarr.enabled:
+            got = await radarr.get("/movie", tmdbId=item_id)
+            if got:
+                title, year = got[0].get("title") or "", str(got[0].get("year") or "")
+        if not title:
+            raise HTTPException(404, "Movie not found")
+        return f"{title} {year}".strip(), [2000], title, None, None
+    e = await _episode(item_id)
+    s = await sonarr.get(f"/series/{e['seriesId']}")
+    se, ep = int(e.get("seasonNumber") or 0), int(e.get("episodeNumber") or 0)
+    return f"{s.get('title', '')} S{se:02d}E{ep:02d}", [5000], f"{s.get('title', '')} · S{se:02d}E{ep:02d}", se, ep
+
+
+@app.get("/api/burn/{kind}/{item_id}/releases", dependencies=can_request)
+async def burn_releases(kind: str, item_id: int):
+    """Watch & burn: what Prowlarr2's (burning) indexers have for this movie / episode."""
+    _burn_key(kind, item_id)
+    query, cats, _, _, _ = await _burn_query(kind, item_id)
+    try:
+        found = await prowlarr2.search(query, cats)
+    except ProwlarrError as e:
+        raise HTTPException(502, str(e))
+    now = time.time()
+    rows = []
+    for r in found or []:
+        if (r.get("protocol") or "torrent") != "torrent":
+            continue
+        pub = _ts(r.get("publishDate")) or now
+        rows.append({"guid": r.get("guid"), "indexerId": r.get("indexerId"), "indexer": r.get("indexer"),
+                     "title": r.get("title") or "", "size": r.get("size") or 0, "seeders": r.get("seeders"),
+                     "leechers": r.get("leechers"), "quality": burn_mod.guess_quality(r.get("title") or ""),
+                     "ageHours": round(max(0, now - pub) / 3600, 1), "infoHash": (r.get("infoHash") or "").lower() or None,
+                     "approved": True, "rejections": [], **audio.describe({"title": r.get("title"), "languages": []})})
+    rows.sort(key=lambda r: (-(r.get("seeders") or 0), -(r.get("size") or 0)))
+    return _limited_list(rows)
+
+
+class BurnBody(BaseModel):
+    guid: str
+    indexerId: int
+    title: str = ""
+    infoHash: str | None = None
+
+
+@app.post("/api/burn/{kind}/{item_id}/start", dependencies=can_request)
+async def burn_start(kind: str, item_id: int, body: BurnBody):
+    """Prowlarr2 grabs it with its own download client; the bridge then finds it in qBittorrent, downloads it in
+    playback order with seeding off, and plays it while it downloads."""
+    key = _burn_key(kind, item_id)
+    _, _, title, season, episode = await _burn_query(kind, item_id)
+    try:
+        await prowlarr2.grab(body.guid, body.indexerId)
+    except ProwlarrError as e:
+        raise HTTPException(502, str(e))
+    burns.start(key, title=title, release=body.title, info_hash=body.infoHash, season=season, episode=episode)
+    return {"ok": True, "stream": f"/stream/burn/{kind}/{item_id}"}
+
+
+async def _burn_torrent(it: dict) -> dict | None:
+    """The burn's torrent in qBittorrent (found and set up the first time: playback order, seeding off)."""
+    torrents = await burn_dl().all(settings.burn_category or None) if not it.get("hash") else await burn_dl().all()
+    h = it.get("hash") if it.get("state") != "grabbing" else burns.find_torrent(it, torrents)
+    if not h:
+        return None
+    t = next((x for x in torrents if x.get("hash", "").lower() == h), None)
+    if t and it.get("state") == "grabbing":
+        it.update(hash=h, state="downloading")
+        burns.save()
+        try:
+            await burn_dl().no_seeding(h)
+        except BurnClientError:
+            pass
+    return t
+
+
+@app.get("/api/burn/{kind}/{item_id}/status", dependencies=auth)
+async def burn_status(kind: str, item_id: int):
+    it = burns.get(_burn_key(kind, item_id))
+    if not it:
+        return {"state": "none", "playable": False}
+    try:
+        t = await _burn_torrent(it)
+    except BurnClientError as e:
+        return {"state": "searching", "playable": False, "message": str(e)}
+    if t is None:
+        return {"state": "searching", "playable": False, "message": "Prowlarr2 is sending it to qBittorrent…"}
+    src = await streaming.torrent_source(burn_dl(), it["hash"], it.get("season"), it.get("episode"))
+    if src is None:
+        return {"state": "downloading", "playable": False, "progress": float(t.get("progress") or 0), "message": "Getting the file list…"}
+    await burn_dl().ensure_streaming_mode(it["hash"], src.torrent.file_index if src.torrent else None)
+    ready = await streaming.ready_from_start(burn_dl(), src)
+    head = min(src.size, 48 * 1024 * 1024)
+    return {"state": "downloading" if float(t.get("progress") or 0) < 1 else "ready", "playable": ready >= head,
+            "progress": float(t.get("progress") or 0), "buffered": min(1.0, ready / max(1, head)),
+            "streamPath": f"/stream/burn/{kind}/{item_id}", "burn": True}
+
+
+@app.get("/stream/burn/{kind}/{item_id}", dependencies=auth)
+async def burn_stream(kind: str, item_id: int, request: Request):
+    key = _burn_key(kind, item_id)
+    it = burns.get(key)
+    if not it or not it.get("hash"):
+        raise HTTPException(404, "Not started (Watch & burn)")
+    src = await streaming.torrent_source(burn_dl(), it["hash"], it.get("season"), it.get("episode"))
+    if src is None:
+        raise HTTPException(404, "The file isn't there yet")
+    burns.played(key)
+    return await streaming.serve(src, request, burn_dl())
+
+
+class BurnDone(BaseModel):
+    positionMs: int = 0
+    durationMs: int = 0
+
+
+@app.post("/api/burn/{kind}/{item_id}/finished", dependencies=auth)
+async def burn_finished(kind: str, item_id: int, body: BurnDone):
+    """The player stopped: watched (credits / 95%) → burned now; else kept 48 h after the last playback."""
+    key = _burn_key(kind, item_id)
+    burns.played(key)
+    if body.durationMs > 0 and body.positionMs / body.durationMs >= burn_mod.WATCHED:
+        await _burn_delete(key)
+        return {"burned": True}
+    return {"burned": False, "keptHours": burn_mod.KEEP_UNFINISHED // 3600}
+
+
+@app.post("/api/burn/{kind}/{item_id}/burn", dependencies=auth)
+async def burn_now(kind: str, item_id: int):
+    """Burn it now (you're done with it)."""
+    return {"burned": await _burn_delete(_burn_key(kind, item_id))}
+
+
+async def _arr_download_ids() -> set[str]:
+    """Downloads Radarr / Sonarr are handling: never burned, whatever happens."""
+    ids: set[str] = set()
+    for client in (radarr, sonarr):
+        if not client.enabled:
+            continue
+        try:
+            q = await client.get("/queue", pageSize=1000)
+            for r in (q or {}).get("records", []):
+                if r.get("downloadId"):
+                    ids.add(str(r["downloadId"]).lower())
+        except Exception:  # noqa: BLE001
+            ids.add("*unknown*")              # can't tell: burn nothing this time
+    return ids
+
+
+async def _burn_delete(key: str) -> bool:
+    """Deletes a Watch & burn download — only one the bridge started as a burn, in the burn category, and not a
+    download Radarr / Sonarr handles. Your library and your seeding torrents are never touched."""
+    it = burns.get(key)
+    if not it:
+        return False
+    h = it.get("hash")
+    dl = burn_dl()
+    if h and dl.enabled:
+        try:
+            t = await dl.torrent(h)
+        except BurnClientError:
+            return False                      # try again at the next clean-up
+        if t is not None:
+            arr = await _arr_download_ids()
+            label = t.get("category") or ""
+            # Deluge (Prowlarr2's own, burn-only): a torrent without a label is fine (no Label plugin); a label must match
+            category_ok = (not settings.burn_category or label == settings.burn_category
+                           or (dl is deluge and not label))
+            if "*unknown*" in arr or h in arr or not category_ok:
+                burns.forget(key)             # not ours to delete: forget it, leave the files alone
+                return False
+            try:
+                await dl.delete(h, files=True)
+            except BurnClientError:
+                return False
+    burns.forget(key)
+    return True
+
+
+async def _burn_loop() -> None:
+    """Every 10 minutes: unfinished burns not played for 48 h are deleted; finished downloads are stopped (no seeding)."""
+    while True:
+        await asyncio.sleep(600)
+        if not burn_dl().enabled:
+            continue
+        for key in burns.due():
+            await _burn_delete(key)
+        for key, it in list(burns.items.items()):
+            if it.get("hash"):
+                try:
+                    t = await burn_dl().torrent(it["hash"])
+                    if t and float(t.get("progress") or 0) >= 1 and "UP" in (t.get("state") or "").upper():
+                        await burn_dl().stop(it["hash"])
+                except BurnClientError:
+                    pass
 
 
 # --------------------------------------------------------------------------- library metadata (Emby-style)
@@ -2851,6 +3081,19 @@ async def test_config(service: str, values: dict[str, Any]):
                 f"; channels the TV can't decode will use \"{fb}\"" if fb else
                 "; no transcoding profile found (add one in Tvheadend → Stream → Stream profiles for SD/MPEG-2 channels)")
             return {"ok": True, "message": f"Tvheadend {info.get('sw_version', '')} works: {len(chans)} channels{extra}"}
+        if service == "prowlarr2":
+            p2 = Prowlarr(tmp.prowlarr2_url, tmp.prowlarr2_key)
+            if not p2.enabled:
+                return {"ok": False, "error": "Enter Prowlarr2's address and API key (or leave empty to skip)"}
+            info = await p2.ping()
+            return {"ok": True, "message": f"Prowlarr2 {info.get('version', '')} works. Burns go to its download client: "
+                                           f"{'Deluge' if tmp.burn_client == 'deluge' else 'qBittorrent'}."}
+        if service == "deluge":
+            d = Deluge(tmp.deluge_url, tmp.deluge_pass)
+            if not d.enabled:
+                return {"ok": False, "error": "Enter Deluge's Web UI address (or leave empty to skip)"}
+            n = len(await d.all())
+            return {"ok": True, "message": f"Deluge works: {n} torrent{'s' if n != 1 else ''} there"}
         if service == "mdblist":
             m = ext_ratings.MdbList(tmp.mdblist_key)
             if not m.enabled:
@@ -2864,7 +3107,7 @@ async def test_config(service: str, values: dict[str, Any]):
                 return {"ok": False, "error": "Enter a TMDB key (or leave empty to skip)"}
             data = await t.get("/movie/now_playing", ttl=0, region=tmp.tmdb_region)
             return {"ok": True, "message": f"TMDB works: {len(data.get('results', []))} movies in cinemas in {tmp.tmdb_region}"}
-    except (ArrError, QbitError) as e:
+    except (ArrError, QbitError, ProwlarrError, DelugeError) as e:
         return {"ok": False, "error": str(e)}
     except Exception as e:  # noqa: BLE001 - shown to the user in the page
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}

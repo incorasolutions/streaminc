@@ -12,6 +12,8 @@ data class Features(
     val music: Boolean = false,
     val musicRequests: Boolean = false,
     val requests: Boolean = true,
+    /** Watch & burn (Prowlarr2 on the bridge). */
+    val burn: Boolean = false,
     val who: WhoAmI? = null,
 )
 
@@ -83,6 +85,7 @@ object Pairing {
             music = flag("music") == "true",
             musicRequests = flag("musicRequests") == "true",
             requests = flag("requests") != "false",
+            burn = flag("burn") == "true",
             who = (h["user"] as? JsonObject)?.let {
                 runCatching { Api.json.decodeFromJsonElement(WhoAmI.serializer(), it) }.getOrNull()
             }?.takeIf { !it.owner },

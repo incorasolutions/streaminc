@@ -39,6 +39,8 @@ class AppState(val api: Api, val prefs: Prefs, val nav: NavHostController) {
     var musicRequestsEnabled by androidx.compose.runtime.mutableStateOf(false)
     /** Users & invites: false for invited accounts that may watch but not download or request. */
     var requestsEnabled by androidx.compose.runtime.mutableStateOf(true)
+    /** Watch & burn (Prowlarr2 on the bridge). */
+    var burnEnabled by androidx.compose.runtime.mutableStateOf(false)
     /** Who this TV is signed in as (invited user), or null for the owner / an older bridge. */
     var who by androidx.compose.runtime.mutableStateOf<com.streaminc.tv.data.WhoAmI?>(null)
     /** App-wide music player (Music add-on); created the first time something plays. */
@@ -85,6 +87,7 @@ class AppState(val api: Api, val prefs: Prefs, val nav: NavHostController) {
         musicEnabled = f.music
         musicRequestsEnabled = f.musicRequests
         requestsEnabled = f.requests
+        burnEnabled = f.burn
         who = f.who
         loadProfiles()
         if (!askedProfile) { askedProfile = true; if ((profiles?.profiles?.size ?: 0) > 1) choosingProfile = true }
@@ -176,7 +179,7 @@ class AppState(val api: Api, val prefs: Prefs, val nav: NavHostController) {
 
     /** Open an "Up next" episode: play it if it's on disk, otherwise start the download and wait for it. */
     suspend fun openUpNext(t: PlayTarget) {
-        val st = runCatching { api.status(t.kind, t.id) }.getOrNull()
+        val st = runCatching { api.statusOf(t) }.getOrNull()
         when {
             st?.playable == true -> play(t)
             st != null && st.state == "none" -> { runCatching { api.autoSearch(t.kind, t.id) }; openPrepare(t) }

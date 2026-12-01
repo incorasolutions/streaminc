@@ -181,7 +181,7 @@ fun PlayerScreen(app: AppState, target: PlayTarget) {
     var tracksVersion by remember { mutableIntStateOf(0) }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     val playFocus = remember { FocusRequester() }
-    val streamUrl = remember { app.api.streamUrl("/stream/${target.kind}/${target.id}") }
+    val streamUrl = remember { app.api.streamUrl(app.api.streamPath(target)) }   // Watch & burn: its own stream
     LaunchedEffect(Unit) { if (app.musicEnabled) app.music.pause() } // a video pauses the music
     // Series remember their own audio & subtitle choices (pick Romanian subtitles once, every episode has them).
     val seriesId = target.parentTvdbId.takeIf { target.kind == "episode" }
@@ -500,6 +500,11 @@ fun PlayerScreen(app: AppState, target: PlayTarget) {
         player.addListener(listener)
         onDispose {
             if (player.duration != C.TIME_UNSET && player.playbackState != Player.STATE_ENDED) saveNow()
+            if (target.burn && player.duration != C.TIME_UNSET) {     // Watch & burn: the bridge burns it if you watched it
+                val dur = player.duration
+                val pos = if (player.playbackState == Player.STATE_ENDED) dur else player.currentPosition
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { runCatching { app.api.burnFinished(target, pos, dur) } }
+            }
             player.removeListener(listener)
             player.release()
         }

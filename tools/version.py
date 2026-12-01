@@ -55,7 +55,7 @@ def apply(d: dict) -> None:
     F, D, N = full(d), display(d), numeric(d)
     _sub("pi/streaminc_tv/__init__.py", r'VERSION = "[^"]*"', f'VERSION = "{F}"')
     _sub("bridge/app/main.py", r'\nVERSION = "[^"]*"', f'\nVERSION = "{F}"')
-    _sub("bridge/app/setup_page.py", r'<span class="badge">v[^<]*</span>', f'<span class="badge">{D}</span>')
+    _sub("bridge/app/setup_page.py", r'bridge <span class="badge">[^<]*</span>', f'bridge <span class="badge">{D}</span>')
     codes = d["androidCode"]
     for mod, key in (("app", "tv"), ("phone", "phone"), ("tablet", "tablet")):
         _sub(f"android/{mod}/build.gradle.kts", r"versionCode = \d+", f"versionCode = {codes[key]}")

@@ -15,7 +15,7 @@ FocusScope {
     // Settings → Subtitles: the language (e.g. ro) is shown by itself: the file's track, or one from the bridge.
     readonly property string subLang: ((api.setting("subtitleLanguages") || "").split(",")[0] || "").trim()
     property bool autoSubsDone: true
-    function streamPath() { return "/stream/" + target.kind + "/" + target.id }
+    function streamPath() { return (target.burn ? "/stream/burn/" : "/stream/") + target.kind + "/" + target.id }   // Watch & burn: its own stream
 
     function begin(from) {
         status = "Starting…"
@@ -97,7 +97,11 @@ FocusScope {
         function onFinished(reason, position, duration) {
             api.setSetting("playing", "")
             if (duration > 0) api.saveProgress(JSON.stringify(page.target), reason === "eof" ? duration : position, duration)
-            if (reason === "eof") page.upNext()
+            if (page.target.burn)  // Watch & burn: watched (credits / 95%) → burned now; else kept 48 hours to resume
+                app.send("POST", "/api/burn/" + page.target.kind + "/" + page.target.id + "/finished",
+                         { positionMs: Math.round((reason === "eof" ? duration : position) * 1000), durationMs: Math.round(duration * 1000) },
+                         function (r) { if (r && r.burned) app.toast("Watched: burned (deleted, nothing kept).") }, function () {})
+            if (reason === "eof" && !page.target.burn) page.upNext()
             else if (reason === "error") { app.toast("This file can't be played right now."); app.back() }
             else app.back()
         }

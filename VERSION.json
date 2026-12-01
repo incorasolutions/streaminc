@@ -1,10 +1,14 @@
 {
   "product": "1.0",
-  "v": 0,
-  "s": 0,
+  "v": 1,
+  "s": 1,
   "t": 0,
   "m": 0,
-  "b": 1,
+  "b": 2,
   "os": 0,
-  "androidCode": {"tv": 79, "phone": 23, "tablet": 16}
+  "androidCode": {
+    "tv": 80,
+    "phone": 24,
+    "tablet": 17
+  }
 }

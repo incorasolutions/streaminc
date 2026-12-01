@@ -24,6 +24,28 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0001 s.0001 b.0002 (2026-12-01): 🔥 Watch & burn on every device
+
+`1.0-v0001.s0001.t0000.m0000.b0002.os0000` — all apps and the bridge.
+
+- **🔥 Watch & burn** (movies **v.**, series **s.**): watch a movie or just one episode straight from a release,
+  without keeping it — not added to your library, **never seeding**, and **deleted afterwards**: as soon as you've
+  watched it (credits / 95%), or 48 hours after you last played it if you stopped halfway (so you can resume).
+  - Every device: **Choose a release** has a **🔥 Watch & burn** tab (episodes: This episode · Whole season ·
+    Watch & burn; movies: Download · Watch & burn), and movies have a **🔥 Watch & burn** button. Pick a release:
+    it plays as soon as the beginning is there.
+  - The releases come from **Prowlarr2** (your burning indexers). Prowlarr2 grabs it with its **own download
+    client — Deluge** (or the bridge's qBittorrent); the bridge logs in to Deluge's Web UI, finds the download (by
+    its hash, or the newest with the burn label), plays it in order while it downloads (first and last pieces
+    first), turns seeding off (stop at ratio 0) and removes it with its data when it's burned.
+  - Safety: the bridge only ever deletes its **own burns** — never a download Radarr or Sonarr handles, never one
+    with another label/category; your library and your seeding torrents are never touched. The list of burns is kept
+    in `/config/burn.json`, so a restart doesn't forget what to clean up.
+- **Bridge setup page** (**b.**): a **Watch & burn (Prowlarr2)** section — Prowlarr2's address and API key, the
+  download client for burns (**Deluge**: Web UI address and password; or qBittorrent) and an optional label, with
+  **Test Prowlarr2** and **Test Deluge**. Deluge must see the same download folder as the bridge. Watch & burn shows on the devices only when it's set
+  up (and for invited users who may download).
+
 ## 1.0 · b.0001 (2026-12-01): every app gets its pictures from the bridge; the new version numbers
 
 `1.0-v0000.s0000.t0000.m0000.b0001.os0000` — all apps and the bridge.

@@ -255,6 +255,11 @@ FocusScope {
                     onClicked: { page.waiting = page.target(); poll.restart() }
                 }
                 Btn {
+                    text: "🔥 Watch & burn"
+                    visible: page.kind === "movie" && app.features.burn === true && page.status && !page.status.playable && page.waiting === null
+                    onClicked: app.push("ReleasesPage.qml", { kind: "movie", itemId: page.tmdbId, scope: "burn", title: page.d ? page.d.title : "", subtitle: page.d && page.d.year ? String(page.d.year) : "" })
+                }
+                Btn {
                     text: "Choose a release"
                     visible: page.kind === "movie" && app.canDownload && page.status && !page.status.playable && page.status.state === "none" && page.waiting === null
                     onClicked: app.push("ReleasesPage.qml", { kind: "movie", itemId: page.tmdbId, title: page.d ? page.d.title : "", subtitle: page.d && page.d.year ? String(page.d.year) : "" })

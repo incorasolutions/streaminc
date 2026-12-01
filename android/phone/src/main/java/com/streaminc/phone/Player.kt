@@ -79,7 +79,7 @@ fun PlayerScreen(app: PhoneState, target: PlayTarget) {
     }
 
     fun item(sub: SavedSub?): MediaItem {
-        val b = MediaItem.Builder().setUri(app.api.streamUrl("/stream/${target.kind}/${target.id}"))
+        val b = MediaItem.Builder().setUri(app.api.streamUrl(app.api.streamPath(target)))
         if (sub != null && !sub.off && sub.id.isNotBlank()) {
             b.setSubtitleConfigurations(listOf(MediaItem.SubtitleConfiguration.Builder(
                 Uri.parse(app.api.baseUrl + "/api/subtitles/file/${sub.id}" + (if (sub.offset != 0) "?offset=${sub.offset}" else "")))
@@ -111,6 +111,11 @@ fun PlayerScreen(app: PhoneState, target: PlayTarget) {
     DisposableEffect(Unit) {
         onDispose {
             save()
+            if (target.burn && player.duration > 0) {     // Watch & burn: the bridge burns it if you watched it
+                val dur = player.duration
+                val pos = if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) dur else player.currentPosition
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { runCatching { app.api.burnFinished(target, pos, dur) } }
+            }
             player.release()
         }
     }

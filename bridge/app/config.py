@@ -75,6 +75,14 @@ class Settings:
 
     # MDBList API key (free, mdblist.com → Preferences → API): Rotten Tomatoes, Metacritic, Letterboxd scores.
     mdblist_key: str = field(default_factory=lambda: _env("MDBLIST_API_KEY"))
+    # Watch & burn: Prowlarr2 (burning indexers) grabs with its own download client (the same qBittorrent)
+    prowlarr2_url: str = field(default_factory=lambda: _env("PROWLARR2_URL").rstrip("/"))
+    prowlarr2_key: str = field(default_factory=lambda: _env("PROWLARR2_API_KEY"))
+    burn_category: str = field(default_factory=lambda: _env("BURN_CATEGORY", "streaminc-burn"))
+    # the burn download client: "deluge" (Prowlarr2 + Deluge) or "qbittorrent" (the bridge's own)
+    burn_client: str = field(default_factory=lambda: _env("BURN_CLIENT", "deluge"))
+    deluge_url: str = field(default_factory=lambda: _env("DELUGE_URL").rstrip("/"))
+    deluge_pass: str = field(default_factory=lambda: _env("DELUGE_PASSWORD"))
 
     # Live TV: Tvheadend server (e.g. http://192.168.1.20:9981), its user, and the stream profile
     # ("pass" = untouched MPEG-TS; or a transcoding profile such as "webtv-h264-aac-mpegts").
@@ -156,6 +164,12 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "stream_wait_seconds": ("STREAM_WAIT_SECONDS", "int"),
     "auto_detect": ("AUTO_DETECT", "str"),
     "mdblist_key": ("MDBLIST_API_KEY", "secret"),
+    "prowlarr2_url": ("PROWLARR2_URL", "url"),
+    "prowlarr2_key": ("PROWLARR2_API_KEY", "secret"),
+    "burn_category": ("BURN_CATEGORY", "str"),
+    "burn_client": ("BURN_CLIENT", "str"),
+    "deluge_url": ("DELUGE_URL", "url"),
+    "deluge_pass": ("DELUGE_PASSWORD", "secret"),
     "tvh_url": ("TVH_URL", "url"),
     "tvh_user": ("TVH_USERNAME", "str"),
     "tvh_pass": ("TVH_PASSWORD", "secret"),

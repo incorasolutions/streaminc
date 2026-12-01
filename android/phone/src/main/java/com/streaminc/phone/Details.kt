@@ -110,6 +110,9 @@ fun MovieScreen(app: PhoneState, tmdbId: Int) {
                     val nothingYet = !m.hasFile && !m.status.playable && m.status.state !in setOf("ready", "downloading", "searching")
                     if (app.features.requests && nothingYet) OutlinedButton(onClick = { app.releases(target) },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("☰  Choose release") }
+                    // Watch & burn: watch it without keeping it (not added to the library, no seeding)
+                    if (app.features.burn && !m.hasFile && !m.status.playable) OutlinedButton(onClick = { app.releases(target.copy(burn = true)) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("🔥  Watch & burn") }
                     note?.let { Text(it, color = SoftRed, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
                     Spacer(Modifier.height(14.dp))
                     Text(m.overview, fontSize = 14.sp)
@@ -210,7 +213,7 @@ fun PrepareScreen(app: PhoneState, target: PlayTarget) {
     LaunchedEffect(target) {
         while (true) {
             try {
-                val s = app.api.status(target.kind, target.id)
+                val s = app.api.statusOf(target)      // Watch & burn: its own status
                 status = s; error = null
                 if (s.playable) { app.play(target, replace = true); return@LaunchedEffect }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = e.message }
@@ -251,8 +254,11 @@ fun formatSize(bytes: Long): String = when {
 @Composable
 fun ReleasesScreen(app: PhoneState, target: PlayTarget) {
     val isEpisode = target.kind == "episode"
-    var scope by rememberSaveable { mutableStateOf("episode") }
-    val load = rememberLoad(target, scope) { app.api.releases(target.kind, target.id, target.root, if (isEpisode) scope else null) }
+    // Watch & burn (Prowlarr2): watch it without keeping it (target.burn opens on it)
+    var scope by rememberSaveable { mutableStateOf(if (target.burn) "burn" else "episode") }
+    val burning = scope == "burn"
+    val plain = target.copy(burn = false)
+    val load = rememberLoad(target, scope) { app.api.releases(target.kind, target.id, target.root, if (isEpisode || burning) scope else null) }
     val co = rememberCoroutineScope()
     var busy by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -261,8 +267,8 @@ fun ReleasesScreen(app: PhoneState, target: PlayTarget) {
         busy = r.guid; note = null
         co.launch {
             try {
-                app.api.grab(target.kind, target.id, r, target.root, if (isEpisode) scope else null)
-                app.prepare(target, replace = true)
+                if (burning) { app.api.burnStart(target.kind, target.id, r); app.prepare(plain.copy(burn = true), replace = true) }
+                else { app.api.grab(target.kind, target.id, r, target.root, if (isEpisode) scope else null); app.prepare(plain, replace = true) }
             } catch (e: com.streaminc.tv.data.ApiException) {
                 note = if (e.code == 409) (e.message ?: "Already there") else "Couldn't download: ${e.message}"
             } catch (e: Exception) { note = "Couldn't download: ${e.message}" }
@@ -274,14 +280,17 @@ fun ReleasesScreen(app: PhoneState, target: PlayTarget) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(12.dp)) {
             Text("‹", fontSize = 30.sp, modifier = Modifier.clickable { app.nav.popBackStack() }.padding(end = 12.dp))
             Column {
-                Text("Choose a release", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(if (burning) "🔥 Watch & burn" else "Choose a release", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(target.title, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (isEpisode) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = scope == "episode", onClick = { scope = "episode" }, label = { Text("This episode") })
-            FilterChip(selected = scope == "season", onClick = { scope = "season" }, label = { Text("Whole season") })
+        if (isEpisode || app.features.burn) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = scope == "episode", onClick = { scope = "episode" }, label = { Text(if (isEpisode) "This episode" else "Download") })
+            if (isEpisode) FilterChip(selected = scope == "season", onClick = { scope = "season" }, label = { Text("Whole season") })
+            if (app.features.burn) FilterChip(selected = burning, onClick = { scope = "burn" }, label = { Text("🔥 Watch & burn") })
         }
+        if (burning) Text("Watch it without keeping it: not added to your library, no seeding, deleted after you've watched it (or 48 hours after you last played it).",
+            color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         note?.let { Text(it, color = SoftRed, fontSize = 13.sp, modifier = Modifier.padding(12.dp)) }
         when (val s = load.first) {
             is Load.Loading -> Text("Searching all your sources… (can take a minute)", color = Muted, modifier = Modifier.padding(16.dp))

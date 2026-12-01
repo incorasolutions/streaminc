@@ -631,6 +631,9 @@ fun MovieScreen(app: AppState, tmdbId: Int) {
                                 // Only while nothing is there yet: never a second copy of something on the server or downloading.
                                 if (app.requestsEnabled && !m.hasFile && !st.playable && st.state !in setOf("ready", "downloading", "searching"))
                                     ActionButton("☰  Choose stream") { app.openSources(target) }
+                                // Watch & burn: watch it without keeping it (not added to the library, no seeding)
+                                if (app.burnEnabled && !m.hasFile && !st.playable)
+                                    ActionButton("🔥  Watch & burn") { app.openSources(target.copy(burn = true)) }
                                 MyListButton(app, myItem)
                                 val seen = app.watchVersion >= 0 && app.prefs.isWatched("movie:$tmdbId")
                                 ActionButton(if (seen) "✓  Watched" else "○  Mark watched") { app.setWatched(listOf("movie:$tmdbId"), !seen) }

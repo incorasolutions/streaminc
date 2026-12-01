@@ -93,6 +93,7 @@ fun PlayerScreen(app: DesktopState, target: PlayTarget) {
     var volume by remember { mutableFloatStateOf(100f) }
     var lastTime = 0L
     var restarts = 0
+    var burnReported = false
 
     fun save() {
         val len = mp.status().length()
@@ -119,11 +120,12 @@ fun PlayerScreen(app: DesktopState, target: PlayTarget) {
                     restarts++
                     note = "Connection interrupted, continuing…"
                     scope.launch { app.api.reportPlayback("Windows", target, at, len, "the stream ended early") }
-                    mediaPlayer.submit { mediaPlayer.media().play(app.proxy.url("/stream/${target.kind}/${target.id}"),
+                    mediaPlayer.submit { mediaPlayer.media().play(app.proxy.url(app.api.streamPath(target)),
                         ":start-time=${at / 1000.0}", ":network-caching=3000", *audioOption(app)) }
                     return
                 }
                 if (len > 0) app.prefs.saveProgress(target, len, len)
+                if (target.burn && len > 0) { burnReported = true; scope.launch { runCatching { app.api.burnFinished(target, len, len) } } }   // watched: burned
                 app.progressVersion++
                 scope.launch { app.fullScreen = false; app.back() }
             }
@@ -131,6 +133,11 @@ fun PlayerScreen(app: DesktopState, target: PlayTarget) {
         })
         onDispose {
             save()
+            val len = runCatching { mp.status().length() }.getOrDefault(0L)
+            if (target.burn && !burnReported && len > 0) {     // Watch & burn: stopped halfway → kept 48 hours to resume
+                val at = runCatching { mp.status().time() }.getOrDefault(0L)
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { runCatching { app.api.burnFinished(target, at, len) } }
+            }
             app.fullScreen = false
             runCatching { mp.controls().stop() }
             component.release()
@@ -140,7 +147,7 @@ fun PlayerScreen(app: DesktopState, target: PlayTarget) {
     LaunchedEffect(target) {
         val resume = app.prefs.progressList().firstOrNull { it.target.kind == target.kind && it.target.id == target.id && !it.upNext }
         val start = resume?.positionMs?.takeIf { it < resume.durationMs - 30_000 } ?: 0L
-        val url = app.proxy.url("/stream/${target.kind}/${target.id}")
+        val url = app.proxy.url(app.api.streamPath(target))
         mp.media().play(url, ":start-time=${start / 1000.0}", ":network-caching=3000", *audioOption(app))
         val saved = runCatching { app.api.subtitleSaved(target.kind, target.id).saved }.getOrNull()
         delay(1500)  // subtitles once the video has started

@@ -200,6 +200,15 @@ steps = [
     (1500, lambda: (shot("14c-season-packs"), key(Qt.Key_Down), key(Qt.Key_Return))),
     (1500, lambda: (check("season pack grabbed", "episode:1003:season:S01.pack" in state()["grabs"], state()["grabs"]),
                     check("back on the episodes", page() == "EpisodesPage", page()))),
+    # 🔥 Watch & burn episode 3: → (choose a release), the Watch & burn tab, a release, it plays, back: the bridge is told
+    (0, lambda: key(Qt.Key_Right)),
+    (1500, lambda: (key(Qt.Key_Right, 2), key(Qt.Key_Return))),                              # This episode → Whole season → 🔥 Watch & burn
+    (1500, lambda: (check("watch & burn releases", "Watch & burn" in str(nav.property("currentItem").property("scope") == "burn" and "Watch & burn"), nav.property("currentItem").property("scope")),
+                    shot("14d-watch-and-burn"), key(Qt.Key_Down), key(Qt.Key_Return))),
+    (5000, lambda: (check("burn started through the bridge", any(b.get("start") == "episode:1003" and b.get("guid") == "b1" for b in state()["burn"]), state()["burn"]),
+                    check("burn plays its own stream", page() == "PlayerPage" and any(b.get("streamed") == "episode:1003" for b in state()["burn"]), page()),
+                    key(Qt.Key_Escape))),
+    (2000, lambda: check("the bridge is told when it stops", any(b.get("finished") == "episode:1003" and b.get("durationMs", 0) > 0 for b in state()["burn"]), state()["burn"])),
     (0, lambda: key(Qt.Key_Return)),                                                         # Episode 3: not on the server → Download & play
     (2500, lambda: (check("episode download started", "episode:1003" in state()["auto"], state()["auto"]),
                     check("waiting on the series page", page() == "DetailsPage", page()), shot("15-waiting"),

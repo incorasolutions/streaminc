@@ -56,7 +56,7 @@ FocusScope {
                     width: parent.width; elide: Text.ElideRight; font.pixelSize: 23
                     color: modelData.hasFile ? Theme.accent : Theme.muted
                     text: (modelData.hasFile ? (parent.parent.prog ? "Resume " + Theme.time(parent.parent.prog.positionMs / 1000) : "On the server") + "  ·  →: subtitles"
-                                             : (modelData.downloading ? "Downloading" : (app.canDownload ? "OK: download & play  ·  →: choose a release" : "Not on the server")))
+                                             : (modelData.downloading ? "Downloading" : (app.canDownload ? "OK: download & play  ·  →: choose a release" + (app.features.burn === true ? " · 🔥 watch & burn" : "") : "Not on the server")))
                           + (modelData.airDate ? "   ·   " + modelData.airDate : "")
                 }
                 Text { width: parent.width; visible: text !== ""; text: modelData.overview || ""; color: Theme.textBody; font.pixelSize: 21; elide: Text.ElideRight }

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, Response
 app = FastAPI()
 CLIP = os.environ.get("STREAMINC_TEST_CLIP", "")
 STATE = {"watch": {"marks": {}, "progress": {"episode:1002": {"p": {"positionMs": 600000, "durationMs": 2700000, "updatedAt": 1,
-         "target": {"kind": "episode", "id": 1002, "title": "Breaking Bad · S1E2", "poster": "/img/1.png", "parentTvdbId": 81189}}}}}, "auto": [], "status": {}, "profile": "main", "saved_sub": None, "grabs": [], "music_requests": [], "music_got": [], "music_played": []}
+         "target": {"kind": "episode", "id": 1002, "title": "Breaking Bad · S1E2", "poster": "/img/1.png", "parentTvdbId": 81189}}}}}, "auto": [], "status": {}, "profile": "main", "saved_sub": None, "grabs": [], "burn": [], "music_requests": [], "music_got": [], "music_played": []}
 COLORS = [(90, 134, 230), (230, 115, 90), (90, 192, 140), (230, 184, 90), (180, 90, 230), (90, 200, 230)]
 
 
@@ -44,7 +44,7 @@ def img(n: int):
 def health(request: Request):
     pid = request.headers.get("X-Streaminc-Profile", "")
     kids = pid == "kid"
-    return {"bridge": "test", "features": {"liveTv": True, "music": True, "musicRequests": not kids, "requests": not kids, "audioLanguage": "ru"},
+    return {"bridge": "test", "features": {"liveTv": True, "music": True, "musicRequests": not kids, "requests": not kids, "burn": not kids, "audioLanguage": "ru"},
             "profile": {"id": pid or "main", "name": "Ana" if kids else "Main", "kids": kids}, "secure": {"running": False}}
 
 
@@ -154,6 +154,35 @@ def releases(kind: str, item: int, scope: str = "episode"):
 async def grab(kind: str, item: int, request: Request, scope: str = "episode"):
     STATE["grabs"].append(f"{kind}:{item}:{scope}:{(await request.json())['guid']}")
     return {"ok": True}
+
+
+@app.get("/api/burn/{kind}/{item}/releases")
+def burn_releases(kind: str, item: int):
+    return {"releases": [{"guid": "b1", "indexerId": 9, "indexer": "Burner", "title": "Breaking.Bad.S01E03.1080p.WEB", "size": 1_500_000_000,
+                          "seeders": 80, "quality": "WEB 1080p", "ageHours": 5, "infoHash": "ab" * 20, "approved": True}], "hidden": 0, "limit": ""}
+
+
+@app.post("/api/burn/{kind}/{item}/start")
+async def burn_start(kind: str, item: int, request: Request):
+    STATE["burn"].append({"start": f"{kind}:{item}", **(await request.json())})
+    return {"ok": True}
+
+
+@app.get("/api/burn/{kind}/{item}/status")
+def burn_status(kind: str, item: int):
+    return {"state": "downloading", "playable": True, "progress": 0.3, "buffered": 1.0, "streamPath": f"/stream/burn/{kind}/{item}"}
+
+
+@app.post("/api/burn/{kind}/{item}/finished")
+async def burn_finished(kind: str, item: int, request: Request):
+    STATE["burn"].append({"finished": f"{kind}:{item}", **(await request.json())})
+    return {"burned": False, "keptHours": 48}
+
+
+@app.get("/stream/burn/{kind}/{item}")
+def burn_stream(kind: str, item: int):
+    STATE["burn"].append({"streamed": f"{kind}:{item}"})
+    return FileResponse(CLIP, media_type="video/x-matroska")
 
 
 @app.post("/api/{kind}/{item}/auto")

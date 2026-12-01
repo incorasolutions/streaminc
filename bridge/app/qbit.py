@@ -90,6 +90,25 @@ class QbitClient:
         data = await self._json("/torrents/info", hashes="|".join(h.lower() for h in hashes))
         return {t["hash"].lower(): t for t in data}
 
+    async def all(self, category: str | None = None) -> list[dict]:
+        return await self._json("/torrents/info", **({"category": category} if category else {}))
+
+    async def no_seeding(self, hash_: str) -> None:
+        """Watch & burn: never share it — ratio and seeding time limits 0 (it stops when complete)."""
+        await self._req("POST", "/torrents/setShareLimits", data={"hashes": hash_.lower(), "ratioLimit": "0",
+                        "seedingTimeLimit": "0", "inactiveSeedingTimeLimit": "0"})
+
+    async def stop(self, hash_: str) -> None:
+        for endpoint in ("/torrents/stop", "/torrents/pause"):      # qBittorrent 5: stop, 4: pause
+            try:
+                await self._req("POST", endpoint, data={"hashes": hash_.lower()})
+                return
+            except QbitError:
+                continue
+
+    async def delete(self, hash_: str, files: bool = True) -> None:
+        await self._req("POST", "/torrents/delete", data={"hashes": hash_.lower(), "deleteFiles": "true" if files else "false"})
+
     async def files(self, hash_: str) -> list[dict]:
         return await self._json("/torrents/files", hash=hash_.lower())
 

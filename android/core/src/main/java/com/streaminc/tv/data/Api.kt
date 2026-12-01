@@ -109,6 +109,8 @@ class Api(private val prefs: Prefs) {
     val apiKey get() = prefs.apiKey
 
     fun streamUrl(path: String) = baseUrl + path
+    /** What a player plays: Watch & burn has its own stream. */
+    fun streamPath(t: PlayTarget) = (if (t.burn) "/stream/burn/" else "/stream/") + "${t.kind}/${t.id}"
 
     private suspend fun <T> call(
         method: String,
@@ -285,10 +287,25 @@ class Api(private val prefs: Prefs) {
 
     /** kind = "movie" (id = tmdbId) or "episode" (id = Sonarr episode id). */
     suspend fun status(kind: String, id: Int) = call("GET", "/api/$kind/$id/status", StreamStatus.serializer())
+    /** The "getting it ready" screens: a Watch & burn download has its own status. */
+    suspend fun statusOf(t: PlayTarget) =
+        if (t.burn) call("GET", "/api/burn/${t.kind}/${t.id}/status", StreamStatus.serializer()) else status(t.kind, t.id)
+    /** Watch & burn: the player stopped. Watched (credits / 95%) → the bridge burns it now; else keeps it 48 h. */
+    suspend fun burnFinished(t: PlayTarget, posMs: Long, durMs: Long) = call(
+        "POST", "/api/burn/${t.kind}/${t.id}/finished", JsonObject.serializer(),
+        body = """{"positionMs":$posMs,"durationMs":$durMs}""")
     /** scope = "episode" or "season" (episodes only: search whole-season packs). */
     suspend fun releases(kind: String, id: Int, root: String? = null, scope: String? = null) =
-        call("GET", "/api/$kind/$id/releases", Releases.serializer(), query = rootQuery(root) + scopeQuery(scope), timeoutSec = 180)
+        if (scope == "burn") call("GET", "/api/burn/$kind/$id/releases", Releases.serializer(), timeoutSec = 180)   // Watch & burn (Prowlarr2)
+        else call("GET", "/api/$kind/$id/releases", Releases.serializer(), query = rootQuery(root) + scopeQuery(scope), timeoutSec = 180)
     /** Download this release. The bridge refuses (HTTP 409) when the title is already on the server or downloading. */
+    /** Watch & burn: Prowlarr2 grabs it with its own download client; then play target.copy(burn = true). */
+    suspend fun burnStart(kind: String, id: Int, r: Release) = call(
+        "POST", "/api/burn/$kind/$id/start", JsonObject.serializer(),
+        body = json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.buildJsonObject {
+            put("guid", kotlinx.serialization.json.JsonPrimitive(r.guid)); put("indexerId", kotlinx.serialization.json.JsonPrimitive(r.indexerId))
+            put("title", kotlinx.serialization.json.JsonPrimitive(r.title)); r.infoHash?.let { put("infoHash", kotlinx.serialization.json.JsonPrimitive(it)) }
+        }), timeoutSec = 60)
     suspend fun grab(kind: String, id: Int, r: Release, root: String? = null, scope: String? = null) = call(
         "POST", "/api/$kind/$id/grab", JsonObject.serializer(),
         body = json.encodeToString(GrabBody(r.guid, r.indexerId)),

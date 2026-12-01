@@ -273,6 +273,8 @@ data class Release(
     val audio: List<String> = emptyList(),
     val dubbed: Boolean = false,
     val preferredAudio: Boolean = false,
+    /** Watch & burn releases (Prowlarr2): the torrent's hash, so the bridge finds the download. */
+    val infoHash: String? = null,
 )
 
 /** "🔊 Russian, English · dub · ★ your audio language" for the release lists (null when nothing is known). */
@@ -329,6 +331,8 @@ data class PlayTarget(
     val parentTvdbId: Int? = null,
     /** Library folder to add a new movie to (Radarr root folder). */
     val root: String? = null,
+    /** Watch & burn: played from its own stream, not kept (the bridge deletes it after you've watched it). */
+    val burn: Boolean = false,
 )
 
 @Serializable

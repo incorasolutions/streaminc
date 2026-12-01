@@ -162,15 +162,18 @@ fun StatusLine(st: StreamStatus) {
 fun SourcesScreen(app: AppState, target: PlayTarget) {
     val isEpisode = target.kind == "episode"
     // Episodes: "This episode" or "Whole season" (season packs), e.g. when nobody uploaded the single episode.
-    var scope by rememberSaveable { mutableStateOf("episode") }
+    // Watch & burn (Prowlarr2): a third choice — watch it without keeping it (target.burn opens on it).
+    var scope by rememberSaveable { mutableStateOf(if (target.burn) "burn" else "episode") }
+    val burning = scope == "burn"
     val loaded = rememberLoad(target, scope) {
-        app.api.releases(target.kind, target.id, target.root, if (isEpisode) scope else null)
+        app.api.releases(target.kind, target.id, target.root, if (isEpisode || burning) scope else null)
     }
     val co = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
     var grabbing by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
     val scopeArg = if (isEpisode) scope else null
+    val plain = target.copy(burn = false)
     // Already downloading / on the server? Shown at the top (the bridge then refuses another download).
     var existing by remember { mutableStateOf<com.streaminc.tv.data.Existing?>(null) }
     LaunchedEffect(target) { existing = runCatching { app.api.existing(target.kind, target.id).existing }.getOrNull() }
@@ -178,8 +181,13 @@ fun SourcesScreen(app: AppState, target: PlayTarget) {
         grabbing = r.guid
         co.launch {
             try {
-                app.api.grab(target.kind, target.id, r, target.root, scopeArg)
-                app.openPrepare(target)
+                if (burning) {
+                    app.api.burnStart(target.kind, target.id, r)
+                    app.openPrepare(plain.copy(burn = true))
+                } else {
+                    app.api.grab(target.kind, target.id, r, target.root, scopeArg)
+                    app.openPrepare(plain)
+                }
             } catch (e: com.streaminc.tv.data.ApiException) {
                 error = e.message   // 409: already on the server / downloading (never a second copy)
             } catch (e: Exception) {
@@ -191,26 +199,29 @@ fun SourcesScreen(app: AppState, target: PlayTarget) {
 
     Column(Modifier.fillMaxSize().padding(start = 64.dp, end = 64.dp, top = 32.dp)) {
         Text(target.title, style = MaterialTheme.typography.headlineSmall, maxLines = 1)
-        Text("Streams found by your indexers. Pick one, or let ${if (target.kind == "movie") "Radarr" else "Sonarr"} choose.",
+        Text(if (burning) "🔥 Watch & burn: watch it without keeping it — not added to your library, no seeding, deleted after you've watched it (or 48 hours after you last played it)."
+             else "Streams found by your indexers. Pick one, or let ${if (target.kind == "movie") "Radarr" else "Sonarr"} choose.",
             color = Muted)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            PrimaryButton(
+            if (!burning) PrimaryButton(
                 onClick = {
                     co.launch {
-                        try { app.api.autoSearch(target.kind, target.id, target.root, scopeArg); app.openPrepare(target) }
+                        try { app.api.autoSearch(target.kind, target.id, target.root, scopeArg); app.openPrepare(plain) }
                         catch (e: Exception) { error = e.message }
                     }
                 },
                 modifier = Modifier.focusRequester(first),
             ) { Text(if (isEpisode && scope == "season") "★  Best season pack" else "★  Best match (your quality profile)") }
-            if (isEpisode) {
+            if (isEpisode || app.burnEnabled) {
                 Spacer(Modifier.width(16.dp))
-                TabButton(selected = scope == "episode", onClick = { scope = "episode" }) { Text("This episode") }
-                TabButton(selected = scope == "season", onClick = { scope = "season" }) { Text("Whole season") }
+                TabButton(selected = scope == "episode", onClick = { scope = "episode" },
+                    modifier = if (burning) Modifier.focusRequester(first) else Modifier) { Text(if (isEpisode) "This episode" else "Download") }
+                if (isEpisode) TabButton(selected = scope == "season", onClick = { scope = "season" }) { Text("Whole season") }
+                if (app.burnEnabled) TabButton(selected = burning, onClick = { scope = "burn" }) { Text("🔥  Watch & burn") }
             }
         }
-        existing?.let { ex ->
+        existing?.takeIf { !burning }?.let { ex ->
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
@@ -308,7 +319,7 @@ fun PrepareScreen(app: AppState, target: PlayTarget) {
     LaunchedEffect(target) {
         while (true) {
             try {
-                val s = app.api.status(target.kind, target.id)
+                val s = app.api.statusOf(target)
                 status = s
                 error = null
                 if (s.playable) {
