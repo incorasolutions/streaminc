@@ -1,8 +1,9 @@
 -- streaminc inside mpv: the player's bar and menus, made for a TV remote (no mouse).
 --
 -- Movies and episodes: OK or any arrow shows the bar (year, title, progress, time, ↺10 ▶ ↻10 · CC Audio ⚙ ·
--- Info Chapters), with the focus on ▶. In the bar ←/→ move, OK presses, ↓/↑ switch between the controls and
--- Info/Chapters, Back hides it. Menus: ↑/↓ move, OK choose, Back close.
+-- Info Chapters), with the focus on ▶. In the bar ←/→ move, OK presses, ↑/↓ switch rows: the progress bar (top:
+-- ←/→ move the knob, it jumps there when you stop or on OK), the controls, Info/Chapters. Back hides it.
+-- Menus: ↑/↓ move, OK choose, Back close.
 -- Live TV keeps a simple bar (channel, OK = channel list, ← audio, → subtitles).
 local mp = require "mp"
 local assdraw = require "mp.assdraw"
@@ -138,11 +139,20 @@ local function draw_movie(a, w, h, s)
     text(a, s, L, h - 238 * s, 1, 46, WHITE, esc(mp.get_property("media-title", "")), true)
     -- the progress line with its knob
     local y = h - 205 * s
-    box(a, L, y - 2 * s, R, y + 2 * s, "808080", "40")
-    local frac = (dur > 0) and math.min(1, pos / dur) or 0
+    local on_bar = osd.open and osd.row == "progress"
+    local at = osd.scrub or pos                       -- where the knob points (while scrubbing: where it will jump)
+    local thick = on_bar and 4 or 2
+    box(a, L, y - thick * s, R, y + thick * s, "808080", "40")
+    local frac = (dur > 0) and math.min(1, at / dur) or 0
     local kx = L + (R - L) * frac
-    box(a, L, y - 3 * s, kx, y + 3 * s, WHITE)
-    box(a, kx - 11 * s, y - 11 * s, kx + 11 * s, y + 11 * s, WHITE, "00", 11 * s)
+    box(a, L, y - (thick + 1) * s, kx, y + (thick + 1) * s, WHITE)
+    local k = on_bar and 18 or 11
+    box(a, kx - k * s, y - k * s, kx + k * s, y + k * s, WHITE, "00", k * s)
+    if on_bar then                                    -- the time it points at, above the knob
+        local bx = math.max(L + 70 * s, math.min(R - 70 * s, kx))
+        box(a, bx - 70 * s, y - 72 * s, bx + 70 * s, y - 30 * s, WHITE, "00", 12 * s)
+        text(a, s, bx, y - 51 * s, 5, 28, DARK, fmt(at), true)
+    end
     text(a, s, L, h - 160 * s, 1, 26, SOFT, fmt(pos))
     local left = (dur > pos) and (dur - pos) / speed or 0
     text(a, s, R, h - 160 * s, 3, 26, SOFT, "−" .. fmt(left) .. "  /  " .. os.date("%H:%M", os.time() + math.floor(left)))
@@ -422,11 +432,38 @@ end
 
 local OSD_KEYS = {"LEFT", "RIGHT", "UP", "DOWN", "ENTER", "KP_ENTER", "ESC", "BS"}
 
-local function row_items() return osd.row == "controls" and CONTROLS or tabs() end
+local function row_items()
+    if osd.row == "progress" then return {"bar"} end
+    return osd.row == "controls" and CONTROLS or tabs()
+end
+
+-- the progress bar: ←/→ move the knob (10 s, held: 30 s, then 1 min); it jumps there when you stop, or on OK
+local scrub_timer
+local function scrub_apply()
+    if scrub_timer then scrub_timer:kill() end
+    if osd.scrub then mp.commandv("seek", tostring(osd.scrub), "absolute"); osd.scrub = nil end
+end
+local function scrub(d)
+    local dur = mp.get_property_number("duration", 0)
+    if dur <= 0 then return end
+    local now = mp.get_time()
+    osd.streak = (osd.last_scrub and now - osd.last_scrub < 0.45) and (osd.streak or 0) + 1 or 0
+    osd.last_scrub = now
+    local step = (osd.streak < 6) and 10 or ((osd.streak < 18) and 30 or 60)
+    local from = osd.scrub or mp.get_property_number("time-pos", 0)
+    osd.scrub = math.max(0, math.min(dur - 1, from + d * step))
+    if scrub_timer then scrub_timer:kill() end
+    scrub_timer = mp.add_timeout(0.8, scrub_apply)
+    show_info(6)
+end
 
 local function press()
     local items = row_items()
     local what = items[osd.pos]
+    if what == "bar" then
+        if osd.scrub then scrub_apply() else mp.command("cycle pause") end
+        show_info(6); return
+    end
     if what == "back10" then mp.commandv("seek", "-10")
     elseif what == "fwd10" then mp.commandv("seek", "10")
     elseif what == "play" then mp.command("cycle pause")
@@ -439,13 +476,19 @@ local function press()
 end
 
 local function move(d)
+    if osd.row == "progress" then scrub(d); return end
     local n = #row_items()
     osd.pos = math.max(1, math.min(n, osd.pos + d))
     show_info(6)
 end
 
-local function switch_row(row)
-    if osd.row == row then return end
+local ROWS = {"progress", "controls", "tabs"}       -- top to bottom
+local function switch_row(d)
+    local i = 1
+    for n, r in ipairs(ROWS) do if r == osd.row then i = n end end
+    local row = ROWS[math.max(1, math.min(#ROWS, i + d))]
+    if row == osd.row then return end
+    scrub_apply()
     osd.row = row
     osd.pos = (row == "controls") and 2 or 1
     show_info(6)
@@ -454,8 +497,8 @@ end
 osd_bind = function()
     mp.add_forced_key_binding("LEFT", "streaminc-osd-LEFT", function() move(-1) end, {repeatable = true})
     mp.add_forced_key_binding("RIGHT", "streaminc-osd-RIGHT", function() move(1) end, {repeatable = true})
-    mp.add_forced_key_binding("DOWN", "streaminc-osd-DOWN", function() switch_row("tabs") end)
-    mp.add_forced_key_binding("UP", "streaminc-osd-UP", function() switch_row("controls") end)
+    mp.add_forced_key_binding("DOWN", "streaminc-osd-DOWN", function() switch_row(1) end)
+    mp.add_forced_key_binding("UP", "streaminc-osd-UP", function() switch_row(-1) end)
     for _, k in ipairs({"ENTER", "KP_ENTER"}) do mp.add_forced_key_binding(k, "streaminc-osd-" .. k, press) end
     for _, k in ipairs({"ESC", "BS"}) do mp.add_forced_key_binding(k, "streaminc-osd-" .. k, close_osd) end
 end
@@ -466,6 +509,7 @@ end
 
 close_osd = function()
     if not osd.open then return end
+    scrub_apply()
     osd.open, osd.panel = false, nil
     osd_unbind()
     if mp.get_property_bool("pause", false) then draw_info() else info:remove() end

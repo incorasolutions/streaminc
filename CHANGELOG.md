@@ -9,6 +9,15 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.45.2 (2026-12-01): the progress bar can be selected; a title's page scrolls back to its top (Pi)
+
+- **Player**: the progress bar in the bar can now be selected: **↑** from the buttons. **←/→** move the knob (10 s;
+  held: 30 s, then 1 min) and show the time it points at; the video jumps there when you stop pressing (under a
+  second) or on **OK** (OK without moving: pause / play). **↓** back to the buttons.
+- **Title page**: going back up from the rows stopped at the buttons with the title, year and overview still
+  scrolled out of view. Any of the top buttons focused now scrolls the page to its top.
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.45.1 (2026-11-30): a title's Details fully visible at the end of the page (Pi)
 
 - **Pi**: the Details at the bottom of a movie or series page (released, studio, IMDb…) were cut off. On the last

@@ -106,6 +106,11 @@ k("ENTER"); k("UP"); k("UP"); k("ENTER"); out["s2"] = p.sid  # from Test up to O
 k("ENTER"); k("DOWN"); k("ENTER"); time.sleep(0.4); out["more"] = len(got)   # Find more subtitles…
 k("LEFT"); k("LEFT"); k("ENTER"); out["paused"] = p.pause    # ▶
 k("ENTER"); out["playing"] = not p.pause
+# the progress bar: ↑ selects it, ←/→ move the knob, OK (or a pause in pressing) jumps there
+p.command("seek", "25", "absolute"); time.sleep(0.6)
+k("UP"); k("LEFT"); k("LEFT"); out["not_yet"] = p.time_pos; k("ENTER"); time.sleep(0.5); out["jumped"] = p.time_pos
+k("LEFT"); time.sleep(1.3); out["by_itself"] = p.time_pos       # stop pressing: it jumps by itself
+k("DOWN"); k("ENTER"); out["back_on_play"] = p.pause             # ↓: the controls again, ▶ focused
 print(json.dumps(out)); p.terminate()
 ''')
     r = subprocess.run(["xvfb-run", "-a", sys.executable, str(script)], capture_output=True, text=True, timeout=60)
@@ -115,6 +120,10 @@ print(json.dumps(out)); p.terminate()
     assert out["s1"] == 1 and out["s2"] is False, out        # subtitles menu: on, then Off
     assert out["more"] == 1, out                             # "Find more subtitles…" asks streaminc
     assert out["paused"] and out["playing"], out             # ▶ in the bar pauses and plays
+    assert out["not_yet"] > 22, out                          # moving the knob doesn't jump yet
+    assert 3 <= out["jumped"] <= 9, out                      # OK: 25 s − 2 × 10 s
+    assert out["by_itself"] < out["jumped"] - 5, out         # one more ← and a short wait: jumped back (to the start)
+    assert out["back_on_play"], out                          # ↓ then OK: ▶ pauses
 
 
 def test_full_volume_is_set_before_playing(tmp_path, monkeypatch):

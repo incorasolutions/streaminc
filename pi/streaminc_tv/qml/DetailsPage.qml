@@ -156,6 +156,15 @@ FocusScope {
         }
     }
 
+    // Any of the top buttons focused (coming back up from the rows too): the page's top, title and all, in view.
+    Connections {
+        target: page.Window.window
+        function onActiveFocusItemChanged() {
+            for (var it = page.Window.activeFocusItem; it; it = it.parent)
+                if (it === buttons) { scroller.contentY = 0; return }
+        }
+    }
+
     // ---------------------------------------------------------------- look
     Image {
         anchors.fill: parent; fillMode: Image.PreserveAspectCrop; asynchronous: true; opacity: 0.4
@@ -236,7 +245,6 @@ FocusScope {
                     text: "Not on the server"; color: Theme.muted; font.pixelSize: 28; anchors.verticalCenter: parent.verticalCenter
                 }
                 Keys.onDownPressed: (e) => { if (seasonsRow.visible) seasonsRow.forceActiveFocus(); else page.stepRows(-2, 1); e.accepted = true }
-                onActiveFocusChanged: if (activeFocus) scroller.contentY = 0
             }
 
             // Seasons and episodes

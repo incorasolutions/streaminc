@@ -62,6 +62,14 @@ def key(k, n=1):
         QTest.keyClick(win, k)
 
 
+def page_scroll():
+    pg = nav.property("currentItem")
+    for f in pg.findChildren(QObject):
+        if f.metaObject().className().startswith("QQuickFlickable"):
+            return f.property("contentY")
+    return -1
+
+
 def details_end_y():
     """Where the last line of a title page's Details ends on the screen."""
     pg = nav.property("currentItem")
@@ -175,6 +183,8 @@ steps = [
     (800, lambda: (shot("24-cast-and-crew"), key(Qt.Key_Down, 3))),
     (800, lambda: (shot("25-more-rows"), key(Qt.Key_Down, 6))),                               # down to Reviews: the page's end
     (900, lambda: (shot("26-details-end"), check("details at the bottom fully visible", details_end_y() + 40 <= 1080, details_end_y()))),
+    (0, lambda: key(Qt.Key_Up, 12)),                                                                      # all the way back up
+    (900, lambda: (shot("27-details-top"), check("back at the top: the title is in view", page_scroll() == 0, page_scroll()))),
     (800, lambda: app.quit()),
 ]
 
