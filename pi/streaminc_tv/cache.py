@@ -33,6 +33,47 @@ class Cache:
         os.makedirs(self.img_dir, exist_ok=True)
         os.makedirs(self.meta_dir, exist_ok=True)
         self._warming = False
+        self.busy_until = 0.0                 # the screens are loading pictures: background work waits
+        self.warm_delay = 60.0                # pre-loading starts a minute after the box starts
+        self._queue: list[str] = []
+        self._queued: set[str] = set()
+        self._qlock = threading.Condition()
+        self._fetch = None
+
+    def busy(self, seconds: float = 8.0) -> None:
+        self.busy_until = max(self.busy_until, time.time() + seconds)
+
+    def _wait_idle(self) -> None:
+        while time.time() < self.busy_until:
+            time.sleep(0.5)
+
+    # ---------------------------------------------------------------- copies of pictures the screens fetched directly
+    def keep_later(self, key: str, fetch) -> None:
+        """An internet picture the screen loads itself (fast, in parallel): a copy is saved in the background, so
+        next time it comes from the box. Two workers, kept-open connections, each picture once."""
+        with self._qlock:
+            if key in self._queued or self.has_img(key):
+                return
+            self._queued.add(key)
+            self._queue.append(key)
+            if self._fetch is None:
+                self._fetch = fetch
+                for _ in range(2):
+                    threading.Thread(target=self._keeper, daemon=True).start()
+            self._qlock.notify()
+
+    def _keeper(self) -> None:
+        while True:
+            with self._qlock:
+                while not self._queue:
+                    self._qlock.wait()
+                key = self._queue.pop(0)
+            time.sleep(1.0)                   # after the screen got it (from the same server, now kept open)
+            try:
+                if not self.has_img(key):
+                    self.save_img(key, self._fetch(key))
+            except Exception:  # noqa: BLE001
+                pass
 
     # ---------------------------------------------------------------- pictures
     def img_file(self, key: str) -> str:
@@ -113,11 +154,13 @@ class Cache:
 
         def go():
             try:
+                time.sleep(self.warm_delay)       # not while Home is loading its own pictures
                 items = list(library.get("movies") or []) + list(library.get("series") or [])
                 for it in items:
                     for k in ("poster", "fanart"):
                         key = it.get(k)
                         if key and not self.has_img(key):
+                            self._wait_idle()      # only while you aren't browsing
                             try:
                                 self.save_img(key, fetch_img(key))
                             except Exception:  # noqa: BLE001
@@ -125,6 +168,7 @@ class Cache:
                             time.sleep(pause)
                     tmdb = it.get("tmdbId")
                     if tmdb:
+                        self._wait_idle()
                         path = f"/api/meta/{'tv' if it.get('type') == 'series' else 'movie'}/{tmdb}"
                         try:
                             fetch_meta(path)

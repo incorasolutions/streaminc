@@ -9,6 +9,16 @@ v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.
 
 ---
 
+## v0.49.1 (2026-12-01): pictures fast again; All episodes opens the series' page (Pi)
+
+- **Pictures load fast again**: in 0.49.0 every new internet picture went one by one through the box's relay, and
+  the library pre-loading started right when Home was loading its own pictures. Internet pictures are fetched by the
+  screen directly again (as before) and a copy is saved in the background; pre-loading starts a minute after the
+  box starts and only works while you aren't browsing. Pictures already on the box stay instant.
+- **All episodes** (on an episode from Continue watching) opens the series' page — seasons, cast and all — with that
+  episode's season selected; OK opens its episodes with the remote on your episode.
+- Only the Pi package and the bridge's app folder change; the bridge program stays 0.44.0, the other apps 0.40.1.
+
 ## v0.49.0 (2026-12-01): everything kept on the box, loads instantly; the bottom of pages fully visible (Pi)
 
 - **Pictures and information kept on the box** (`/var/lib/streaminc/cache`; on streamincOS the data partition, kept

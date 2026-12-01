@@ -61,6 +61,7 @@ def test_backend_uses_the_box_then_the_bridge(tmp_path):
     br.fetch_image = lambda key: imgs.append(key) or b"img"
     be = Backend(br, "box")
     be.cache = br.cache = Cache(str(tmp_path))
+    be.cache.warm_delay = 0
 
     def get(path):
         got = []
@@ -81,3 +82,24 @@ def test_backend_uses_the_box_then_the_bridge(tmp_path):
     assert ok and '"movies"' in payload
     ok, _ = get("/api/movie/1/status")
     assert not ok                                               # live state isn't faked from the box
+
+
+def test_internet_pictures_load_directly_and_a_copy_follows(tmp_path):
+    """The screen fetches an internet picture itself (fast, as before); the box keeps a copy for next time."""
+    from streaminc_tv.bridge import Bridge
+    from streaminc_tv.store import Store
+    import streaminc_tv.store as st
+    os.environ["STREAMINC_HOME"] = str(tmp_path / "home")
+    b = Bridge(Store())
+    b.cache = Cache(str(tmp_path))
+    got = []
+    b.fetch_image = lambda key: got.append(key) or b"img"
+    url = "https://image.tmdb.org/t/p/w500/x.jpg"
+    assert b.asset(url) == url                                  # first time: straight from the internet
+    for _ in range(60):
+        if b.cache.has_img(url):
+            break
+        time.sleep(0.05)
+    assert b.cache.has_img(url) and got == [url]
+    assert b.asset(url).startswith("file://")                   # next time: from the box
+    assert b.cache.busy_until > time.time()                     # the screens are busy: pre-loading waits

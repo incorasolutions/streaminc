@@ -182,9 +182,10 @@ steps = [
     (1200, lambda: (check("episode page: the last row and the details fully visible", details_end_y() + 40 <= 1080, details_end_y()),
                     shot("12d-episode-bottom"), key(Qt.Key_Up, 3))),
     (800, lambda: (key(Qt.Key_Right, 3), key(Qt.Key_Return))),                              # All episodes
-    (2500, lambda: (check("all episodes: straight to the season's list", page() == "EpisodesPage", page()),
-                    check("on the episode from Continue watching", nav.property("currentItem").property("at") == 1, nav.property("currentItem").property("at")),
-                    shot("12c-all-episodes"), key(Qt.Key_Escape))),
+    (2500, lambda: (check("all episodes: the series' page, its season selected", page() == "DetailsPage", page()),
+                    shot("12c-all-episodes"), key(Qt.Key_Return))),                           # OK on the season
+    (1500, lambda: (check("its episodes, on the one from Continue watching", page() == "EpisodesPage" and nav.property("currentItem").property("at") == 1,
+                          nav.property("currentItem").property("at")), key(Qt.Key_Escape))),
     (1000, lambda: key(Qt.Key_Escape)),                                                      # the series page
     (1000, lambda: key(Qt.Key_Escape)),                                                      # the episode page → Home
     (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right), key(Qt.Key_Return))),                    # Search

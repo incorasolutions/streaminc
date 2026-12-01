@@ -151,14 +151,26 @@ class Bridge:
         if self.cache is not None:
             if self.cache.has_img(path):
                 return "file://" + self.cache.img_file(path)
+            self.cache.busy()                                   # the screens are loading: background work waits
+            if path.startswith("http"):                         # the screen fetches it itself (fast); a copy follows
+                self.cache.keep_later(path, self.fetch_image)
+                return path
             from urllib.parse import quote
             return self.relay_url("/_img?u=" + quote(path, safe=""))
         return path if path.startswith("http") else self.relay_url(path)
 
+    _web_client = None
+
+    def _web(self):
+        """One client for internet pictures: its connections stay open (much faster than one per picture)."""
+        if Bridge._web_client is None:
+            Bridge._web_client = httpx.Client(follow_redirects=True, limits=httpx.Limits(max_connections=8))
+        return Bridge._web_client
+
     def fetch_image(self, key: str) -> bytes:
         """A picture's bytes: an internet address directly, a bridge path with this box's key and certificate."""
         if key.startswith("http"):
-            r = httpx.get(key, timeout=20, follow_redirects=True)
+            r = self._web().get(key, timeout=20)
         else:
             r = self.http().get(self.base() + key, headers=self.headers(), timeout=20)
         r.raise_for_status()

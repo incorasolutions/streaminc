@@ -12,7 +12,7 @@ FocusScope {
     property var status: null          // the movie's (or the chosen episode's) download status
     property var waiting: null         // target we wait for (Download & play)
     property int season: -1
-    property int openAtEpisode: 0      // from an episode's page: go straight to its season's list, on that episode
+    property int openAtEpisode: 0      // from an episode's page: its season is selected; OK opens the list on that episode
     property string error: ""
 
     function target() {
@@ -39,7 +39,7 @@ FocusScope {
                 if (season < 0) season = ss.length ? ss[0].seasonNumber : (s.seasons && s.seasons.length ? s.seasons[0].seasonNumber : 0)
                 // Continue where you were: the season of the last episode in progress.
                 Qt.callLater(page.focusTop)       // the buttons, or the seasons when a series has no buttons
-                if (page.openAtEpisode) { var oe = page.openAtEpisode; page.openAtEpisode = 0; Qt.callLater(function () { app.push("EpisodesPage.qml", { host: page, focusId: oe }) }) }
+
                 if (tmdbId) app.get("/api/meta/tv/" + tmdbId, function (m) { meta = m }, function () {})
             }, function (msg) { error = msg })
         }
@@ -289,7 +289,7 @@ FocusScope {
                 onActiveFocusChanged: if (activeFocus) { if (buttons.items().length) scroller.show(seasonsRow); else scroller.contentY = 0; for (var i = 0; i < model.length; i++) if (model[i].seasonNumber === page.season) currentIndex = i }
                 Keys.onUpPressed: page.focusTop()
                 Keys.onDownPressed: page.stepRows(-2, 1)
-                Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("EpisodesPage.qml", { host: page }); e.accepted = true } }
+                Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("EpisodesPage.qml", { host: page, focusId: page.openAtEpisode }); e.accepted = true } }
             }
             Text { visible: seasonsRow.visible; color: seasonsRow.activeFocus ? Theme.accent : Theme.muted; font.pixelSize: 24
                    text: "OK: the episodes of " + (page.season === 0 ? "Specials" : "Season " + page.season) + "  ·  ↓ Cast & crew and more" }
