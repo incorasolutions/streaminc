@@ -1,6 +1,7 @@
 package com.streaminc.desktop
 
 import androidx.compose.runtime.LaunchedEffect
+import coil3.toUri
 import androidx.compose.runtime.remember
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -48,4 +49,8 @@ fun main() = application {
  *  pairing it carries this PC's certificate for the secure port). */
 fun streamincImageLoader(ctx: coil3.PlatformContext): ImageLoader = ImageLoader.Builder(ctx).components {
     add(OkHttpNetworkFetcherFactory(callFactory = { okhttp3.Call.Factory { request -> Api.http.newCall(request) } }))
+    // pictures the bridge keeps ("/img/…", like Emby): loaded from the bridge with this PC's key
+    add(coil3.map.Mapper<String, coil3.Uri> { data, _ ->
+        com.streaminc.tv.data.Api.bridgePicture(data)?.toUri()
+    })
 }.build()

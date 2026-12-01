@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import socket
 import subprocess
 import time
@@ -50,7 +51,7 @@ def _on_the_box() -> bool:
 
 def version_tuple(v: str) -> tuple:
     out = []
-    for part in (v or "0").split("."):
+    for part in re.split(r"[.-]", v or "0"):     # 0.50.0, and from 1.0 on: 1.0-v0000.s0000.t0000.m0000.b0001.os0000
         digits = "".join(ch for ch in part if ch.isdigit())
         out.append(int(digits or 0))
     return tuple(out)

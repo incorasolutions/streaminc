@@ -23,3 +23,13 @@ def test_home_address_gets_the_bridge_port():
     assert home_url("192.168.1.10") == "http://192.168.1.10:8787"
     assert home_url("http://192.168.1.10:9000/") == "http://192.168.1.10:9000"
     assert home_url("nas.local") == "http://nas.local:8787"
+
+
+def test_streaminc_1_0_versions_sort_after_0_x():
+    """From streamincOS 1.0 on: 1.0 plus a counter per section (v. s. t. m. b. os.); always newer than 0.x, and any
+    raised counter is newer."""
+    from streaminc_tv.backend import version_tuple
+    a = "1.0-v0000.s0000.t0000.m0000.b0001.os0000"
+    assert version_tuple(a) > version_tuple("0.50.0")
+    assert version_tuple("1.0-v0001.s0000.t0000.m0000.b0001.os0000") > version_tuple(a)
+    assert version_tuple("1.0-v0000.s0000.t0000.m0000.b0001.os0001") > version_tuple(a)

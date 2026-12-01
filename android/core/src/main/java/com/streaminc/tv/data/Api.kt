@@ -31,7 +31,17 @@ internal fun errorDetail(body: String): String? = try {
 } catch (_: Exception) { null }
 
 class Api(private val prefs: Prefs) {
+    init { current = this }
+
     companion object {
+        /** The app's bridge connection, for the image loader: a picture address on the bridge ("/img/…") becomes a
+         *  full one with this device's key ([bridgePicture]). */
+        @Volatile var current: Api? = null
+
+        /** "/img/tmdb/w342/x.jpg" (a picture the bridge keeps) → the full address to load it; anything else: null. */
+        fun bridgePicture(data: String): String? =
+            if (data.startsWith("/img/")) current?.assetUrl(data) else null
+
         val json = Json {
             ignoreUnknownKeys = true
             explicitNulls = false
@@ -114,6 +124,8 @@ class Api(private val prefs: Prefs) {
         }.build()
         val req = Request.Builder().url(url)
             .header("X-Api-Key", apiKey)
+            // pictures from the bridge's metadata folder (like Emby), not the internet; older bridges ignore it
+            .header("X-Streaminc-Images", "bridge")
             .apply { prefs.profileId.takeIf { it.isNotBlank() }?.let { header("X-Streaminc-Profile", it) } }
             .method(method, body?.toRequestBody("application/json".toMediaType())
                 ?: if (method == "POST") ByteArray(0).toRequestBody() else null)

@@ -1,33 +1,33 @@
 {
   "tv": {
-    "versionCode": 78,
-    "versionName": "0.40.1",
+    "versionCode": 79,
+    "versionName": "1.0-v0000.s0000.t0000.m0000.b0001.os0000",
     "file": "Streaminc.apk"
   },
   "phone": {
-    "versionCode": 22,
-    "versionName": "0.40.1",
+    "versionCode": 23,
+    "versionName": "1.0-v0000.s0000.t0000.m0000.b0001.os0000",
     "file": "Streaminc-phone.apk"
   },
   "windows": {
-    "versionName": "0.40.1",
+    "versionName": "1.0-v0000.s0000.t0000.m0000.b0001.os0000",
     "file": "Streaminc-windows.zip"
   },
   "windowsSetup": {
-    "versionName": "0.40.1",
+    "versionName": "1.0-v0000.s0000.t0000.m0000.b0001.os0000",
     "file": "Streaminc-Setup.exe"
   },
   "tablet": {
-    "versionCode": 15,
-    "versionName": "0.40.1",
+    "versionCode": 16,
+    "versionName": "1.0-v0000.s0000.t0000.m0000.b0001.os0000",
     "file": "Streaminc-tablet.apk"
   },
   "linux": {
-    "versionName": "0.40.1",
+    "versionName": "1.0-v0000.s0000.t0000.m0000.b0001.os0000",
     "file": "Streaminc-linux.deb"
   },
   "pi": {
-    "versionName": "0.50.0",
+    "versionName": "1.0-v0000.s0000.t0000.m0000.b0001.os0000",
     "file": "Streaminc-pi.deb"
   }
 }

@@ -44,7 +44,7 @@ from . import metastore
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "0.50.0"
+VERSION = "1.0-v0000.s0000.t0000.m0000.b0001.os0000"
 from contextlib import asynccontextmanager
 
 

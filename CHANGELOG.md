@@ -1,13 +1,41 @@
 # Streaminc changelog
 
-Every release has a git tag (`vX.Y.Z`) and a patch file in [`patches/`](patches/) with the exact changes
-since the previous release. Apply a patch to your own copy with `git apply patches/<file>.patch`.
+Every release has a git tag and a patch file in [`patches/`](patches/) with the exact changes since the previous
+release. Apply a patch to your own copy with `git apply patches/<file>.patch`.
 
-Version numbers: Streaminc is still in testing, so every release is **0.x.y**: **x** = new features, **y** = bug fixes.
-On 2026-11-21 all earlier releases were renumbered (they used to be 1.0.0 … 2.4.0): v1.0.0 → v0.1.0 … v1.5.0 → v0.6.0,
-v2.0.z → v0.7.z, v2.1.z → v0.8.z, v2.2.0 → v0.9.0, v2.3.0 → v0.10.0, v2.4.0 → v0.11.0. Tags and patch files follow.
+**Version numbers from streamincOS 1.0 on** (all apps, the bridge and the OS): **1.0** plus a counter per section,
+raised by every release that changes that section (kept in [`VERSION.json`](VERSION.json); `tools/version.py`):
+
+| | section |
+|---|---|
+| **v.** | movies / video |
+| **s.** | series |
+| **t.** | TV (Live TV) |
+| **m.** | music |
+| **b.** | base: settings and the shared interface |
+| **os.** | the streamincOS system part |
+
+Shown as `1.0 · v.0000 s.0000 t.0000 m.0000 b.0001 os.0000`; packages, tags and the update manifest use
+`1.0-v0000.s0000.t0000.m0000.b0001.os0000` (it sorts after every 0.x version). The Windows installer, which takes
+numbers only, is `1.0.N` (N = the counters added up).
+
+Before 1.0, releases were **0.x.y** (x = features, y = fixes); on 2026-11-21 the even earlier 1.0.0 … 2.4.0 were
+renumbered to v0.1.0 … v0.11.0.
 
 ---
+
+## 1.0 · b.0001 (2026-12-01): every app gets its pictures from the bridge; the new version numbers
+
+`1.0-v0000.s0000.t0000.m0000.b0001.os0000` — all apps and the bridge.
+
+- **The TV, phone, tablet and PC apps get their pictures from the bridge** (its metadata folder, Emby-style) instead
+  of the internet, like the TV box: posters, backgrounds, cast photos, episode stills — over your home network,
+  with the device's key and secure connection. Older bridges ignore the request and the apps load from the internet
+  as before.
+- **New version numbers** (above): 1.0 plus a counter per section — v. movies, s. series, t. TV, m. music,
+  b. base and settings, os. streamincOS. This release is a base change: **b.0001**.
+- The bridge is now `1.0-v0000.s0000.t0000.m0000.b0001.os0000` (update it with the zip as usual); every app and
+  the TV box package carry the same version. streamincOS 1.0.0 boxes get it through Settings → Update.
 
 ## v0.50.0 (2026-12-01): the library's metadata kept on the bridge, like Emby (bridge + Pi)
 

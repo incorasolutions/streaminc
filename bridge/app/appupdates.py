@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 
 # windows = portable zip (older Windows apps), windowsSetup = the installer (Streaminc-Setup.exe, v0.29+).
@@ -36,7 +37,7 @@ def _sha256(path: str) -> str:
 
 def _version(v: dict) -> tuple:
     parts = []
-    for p in str(v.get("versionName") or "0").split("."):
+    for p in re.split(r"[.-]", str(v.get("versionName") or "0")):   # 1.0-v0000.s0000…b0001.os0000 from 1.0 on
         digits = "".join(ch for ch in p if ch.isdigit())
         parts.append(int(digits or 0))
     return (int(v.get("versionCode") or 0), tuple(parts))

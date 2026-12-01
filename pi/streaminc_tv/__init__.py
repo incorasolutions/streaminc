@@ -4,4 +4,4 @@ No Java: Python + Qt Quick (PySide6) + libmpv, all from the system's packages (D
 security updates come with the system's own updates. Talks to the Streaminc bridge exactly like the other apps
 (same pairing, secure connection, profiles, Watched / Continue watching).
 """
-VERSION = "0.50.0"
+VERSION = "1.0-v0000.s0000.t0000.m0000.b0001.os0000"
