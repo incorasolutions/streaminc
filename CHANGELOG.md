@@ -24,6 +24,26 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0005 s.0005 (2026-12-03): Watch & burn — ⚡ Fastest, slow indexers out, a downloaded burn shows as there
+
+`1.0-v0005.s0005.t0000.m0001.b0003.os0001` — the bridge (every app gets it from there) and the TV box; the apps are
+unchanged.
+
+- **A downloaded burn shows as there**: the movie / episode page asked only Radarr / Sonarr, so a burn that had
+  downloaded looked "not on the server". Now its status is the burn's (downloading / ready, **Play**), on every
+  device, and the usual stream plays it. Watching it to the end in any app (or marking it watched) burns it.
+- **⚡ Fastest** (first in the Watch & burn list, every device): the best 3 releases download at once; after 45 s, or
+  as soon as one has enough to start, the one that got furthest is kept and the others are deleted (only the burn's
+  own downloads). Playing settles it at once.
+- **Slow indexers and dead torrents leave the list**: the bridge remembers how each burning indexer's downloads did
+  (races and single picks; `/config/burn-indexers.json`). An indexer that was slow 3 times without ever being fast
+  enough is left out, and so are torrents with no seeders, as long as there's anything better. Indexers that did
+  well rank higher.
+- **Waiting screen (TV box)**: download speed, seeds and peers (and "trying 3 releases" during a race), as in
+  Kodi's Torrenter.
+- Inspired by Torrenter (Kodi): its own streaming engine isn't needed (the bridge already plays while downloading);
+  its buffering screen and its "pick the best source" idea are what streaminc took.
+
 ## 1.0 · b.0003 (2026-12-03): YouTube on the TV box
 
 `1.0-v0004.s0004.t0000.m0001.b0003.os0001` — the TV box; the bridge only carries the version; the apps are unchanged.

@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 
 KEYS = ["name", "progress", "state", "save_path", "label", "total_size", "files", "file_priorities", "piece_length",
-        "time_added", "hash"]
+        "time_added", "hash", "download_payload_rate", "num_seeds", "num_peers"]
 
 
 class DelugeError(Exception):
@@ -98,7 +98,9 @@ class Deluge:
         save = s.get("save_path") or ""
         return {"hash": h.lower(), "name": s.get("name") or "", "progress": progress, "state": qstate,
                 "save_path": save, "content_path": os.path.join(save, s.get("name") or "") if save else "",
-                "category": s.get("label") or "", "added_on": float(s.get("time_added") or 0), "size": s.get("total_size") or 0}
+                "category": s.get("label") or "", "added_on": float(s.get("time_added") or 0), "size": s.get("total_size") or 0,
+                "dlspeed": int(s.get("download_payload_rate") or 0), "num_seeds": int(s.get("num_seeds") or 0),
+                "num_leechs": int(s.get("num_peers") or 0)}
 
     async def all(self, category: str | None = None) -> list[dict]:
         got = await self.call("core.get_torrents_status", {}, KEYS) or {}

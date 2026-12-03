@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 FIELDS = ["hashString", "name", "percentDone", "status", "downloadDir", "labels", "totalSize", "addedDate", "error",
-          "errorString"]
+          "errorString", "rateDownload", "peersSendingToUs", "peersConnected"]
 # Transmission status: 0 stopped, 1 check queued, 2 checking, 3 download queued, 4 downloading, 5 seed queued, 6 seeding
 STATES = {1: "checkingDL", 2: "checkingDL", 3: "queuedDL", 4: "downloading", 5: "queuedUP", 6: "uploading"}
 
@@ -72,7 +72,8 @@ class Transmission:
         return {"hash": (s.get("hashString") or "").lower(), "name": name, "progress": progress, "state": state,
                 "save_path": save, "content_path": os.path.join(save, name) if save else "",
                 "category": labels[0] if labels else "", "added_on": float(s.get("addedDate") or 0),
-                "size": s.get("totalSize") or 0}
+                "size": s.get("totalSize") or 0, "dlspeed": int(s.get("rateDownload") or 0),
+                "num_seeds": int(s.get("peersSendingToUs") or 0), "num_leechs": int(s.get("peersConnected") or 0)}
 
     async def add(self, kind: str, payload: Any, label: str | None = None) -> str | None:
         """Add a release ("magnet", uri) or ("file", bytes) to Transmission's default download folder; its hash."""

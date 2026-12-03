@@ -260,3 +260,74 @@ def test_transmission_as_the_burn_client(tmp_path, monkeypatch):
     assert asyncio.run(t.torrent(H))["content_path"] == "/downloads/Heat.mkv"
     assert c.post("/api/burn/movie/949/finished", json={"positionMs": 99, "durationMs": 100}).json() == {"burned": True}
     assert ("torrent-remove", {"ids": [H], "delete-local-data": True}) in calls and q.deleted == []
+
+
+def test_a_downloaded_burn_shows_as_there_and_burns_when_watched(tmp_path, monkeypatch):
+    """Not in the library, but burned: the movie's status says ready with Play from the burn (every app shows it);
+    progress at the end saved through /api/watch (any app) burns it."""
+    c, q, _, _ = setup(tmp_path, monkeypatch, [{"hash": H, "category": "streaminc-burn", "progress": 1.0, "name": "Heat.1995"}])
+    monkeypatch.setattr(main.settings, "watch_dir", str(tmp_path / "watch"), raising=False)
+    async def nothing(tmdb_id): return None, None, None
+    monkeypatch.setattr(main, "_movie_source", nothing)
+    assert c.get("/api/movie/949/status").json()["state"] == "none"                 # no burn: nothing
+    main.burns.start("movie:949", title="Heat", release="Heat.1995", info_hash=H, season=None, episode=None)
+    st = c.get("/api/movie/949/status").json()
+    assert st["burn"] and st["playable"] and st["state"] == "ready" and st["streamPath"] == "/stream/burn/movie/949"
+    called = []
+    async def serve(src, request, dl):
+        called.append(src.torrent.hash)
+        from fastapi.responses import Response
+        return Response(b"ok")
+    monkeypatch.setattr(streaming, "serve", serve)
+    assert c.get("/stream/movie/949").status_code == 200 and called == [H]     # the usual stream plays the burn
+    at = int(time.time() * 1000)
+    c.put("/api/watch", json={"progress": {"movie:949": {"p": {"positionMs": 40, "durationMs": 100}, "at": at}}})
+    assert q.deleted == []                                                          # halfway: kept
+    c.put("/api/watch", json={"marks": {"movie:949": {"w": True, "at": at + 1}}})
+    assert q.deleted == [(H, True)] and main.burns.get("movie:949") is None         # watched: burned
+
+
+def test_fastest_races_the_best_three_and_keeps_the_quickest(tmp_path, monkeypatch):
+    """⚡ Fastest: the best 3 releases download at once; the one that got furthest is kept, the others deleted
+    (they're the burn's own); the indexers' results are remembered and slow ones leave the list."""
+    hashes = {"g1": "1" * 40, "g2": "2" * 40, "g3": "3" * 40, "g4": "4" * 40}
+    class Racer(FakeQbit):
+        added = []
+        async def add(self, kind, payload, category=None):
+            h = hashes[payload.decode()]
+            self.added.append(h)
+            self.torrents.append({"hash": h, "category": category, "progress": {"1": 0.01, "2": 0.30, "3": 0.0}[h[0]],
+                                  "size": 1_000_000_000, "name": h})
+            return h
+    q = Racer([])
+    c, _, grabs, _ = setup(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(main, "qbit", q)
+    monkeypatch.setattr(main, "indexer_stats", burn_mod.IndexerStats(str(tmp_path / "idx.json")))
+    def ph(req):
+        if req.url.path.endswith("/download"):
+            return httpx.Response(200, content=req.url.params["g"].encode())
+        return httpx.Response(200, json=[
+            {"guid": g, "indexerId": 7, "indexer": f"I{g[1]}", "title": f"Heat.1995.{g}", "protocol": "torrent",
+             "seeders": s, "downloadUrl": f"http://p2/api/v1/indexer/7/download?g={g}"}
+            for g, s in (("g1", 90), ("g2", 50), ("g3", 40), ("g4", 0))])
+    monkeypatch.setattr(main, "prowlarr2", Prowlarr("http://p2", "k", transport=httpx.MockTransport(ph)))
+    async def no_wait(key): pass
+    monkeypatch.setattr(main, "_burn_measure_later", no_wait)
+    # bytes as "torrent files": the fake client's add() reads the guid back
+    async def fetch(link): return "file", link.split("g=")[1].encode()
+    monkeypatch.setattr(main.prowlarr2, "fetch", fetch)
+    rows = c.get("/api/burn/movie/949/releases").json()["releases"]
+    assert rows[0]["guid"] == "auto" and [r["guid"] for r in rows[1:]] == ["g1", "g2", "g3"]   # g4: dead, left out
+    assert c.post("/api/burn/movie/949/start", json={"guid": "auto", "indexerId": 0}).json()["racing"] == 3
+    assert sorted(q.added) == sorted([hashes["g1"], hashes["g2"], hashes["g3"]]) and grabs == []
+    it = main.burns.get("movie:949")
+    asyncio.run(main._burn_race_step(it, force=True))
+    assert it["hash"] == hashes["g2"] and "race" not in it                       # g2 got furthest: kept
+    assert sorted(h for h, _ in q.deleted) == sorted([hashes["g1"], hashes["g3"]])  # the others deleted
+    st = main.indexer_stats
+    assert st.data["I2"]["wins"] == 1 and st.data["I1"]["wins"] == 0
+    for _ in range(3):
+        st.record("I3", False, 1000.0)
+    assert st.slow("I3") and not st.slow("I2")
+    rows = c.get("/api/burn/movie/949/releases").json()["releases"]
+    assert "g3" not in [r["guid"] for r in rows]                                  # a slow indexer leaves the list

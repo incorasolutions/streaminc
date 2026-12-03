@@ -145,6 +145,45 @@ class Burns:
         return [k for k, it in self.items.items() if now - float(it.get("lastPlayed") or it["started"]) > KEEP_UNFINISHED]
 
 
+MIN_RATE = 250 * 1024            # an indexer whose burns download slower than this (bytes/s) counts as slow
+
+
+class IndexerStats:
+    """How each burning indexer's downloads did (⚡ Fastest races and single picks): tries, wins (fast enough / won
+    the race) and the average speed. Indexers that keep being slow are left out of the list."""
+
+    def __init__(self, path: str):
+        self.path = path
+        try:
+            with open(path, encoding="utf-8") as f:
+                self.data: dict[str, dict] = json.load(f)
+        except (OSError, ValueError):
+            self.data = {}
+
+    def record(self, indexer: str, won: bool, rate: float) -> None:
+        if not indexer:
+            return
+        d = self.data.setdefault(indexer, {"tries": 0, "wins": 0, "rate": 0.0})
+        d["tries"] += 1
+        d["wins"] += 1 if won else 0
+        d["rate"] = rate if d["tries"] == 1 else 0.7 * d["rate"] + 0.3 * rate
+        try:
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+            with open(self.path + ".part", "w", encoding="utf-8") as f:
+                json.dump(self.data, f, indent=1)
+            os.replace(self.path + ".part", self.path)
+        except OSError:
+            pass
+
+    def slow(self, indexer: str) -> bool:
+        d = self.data.get(indexer or "")
+        return bool(d) and d["tries"] >= 3 and d["wins"] == 0 and d["rate"] < MIN_RATE
+
+    def score(self, indexer: str) -> float:
+        d = self.data.get(indexer or "") or {"tries": 0, "wins": 0}
+        return (d["wins"] + 1) / (d["tries"] + 2)          # unknown indexers: 0.5
+
+
 def guess_quality(title: str) -> str:
     t = (title or "").lower()
     res = next((r for r in ("2160p", "1080p", "720p", "576p", "480p") if r in t), "")

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// Watch & burn: Prowlarr2 is fetching it; it starts by itself as soon as enough of the beginning is there.
+// Watch & burn: the download client is fetching it; it starts by itself as soon as enough of the beginning is there.
 // Back leaves it (it's burned 48 hours after you last played it, or now with "Burn it now").
 FocusScope {
     id: page
@@ -31,7 +31,18 @@ FocusScope {
             anchors.horizontalCenter: parent.horizontalCenter; color: Theme.textBody; font.pixelSize: 30
             text: page.st.state === "downloading" || page.st.state === "ready"
                   ? "Getting the beginning… " + Theme.pct(page.st.buffered || 0) + "   ·   downloaded " + Theme.pct(page.st.progress || 0)
-                  : (page.st.message || "Prowlarr2 is getting it…")
+                  : (page.st.message || "Getting it…")
+        }
+        Text {     // like Torrenter's buffering: speed, seeds and peers (and the ⚡ Fastest race)
+            anchors.horizontalCenter: parent.horizontalCenter; color: Theme.muted; font.pixelSize: 26
+            visible: text !== ""
+            text: {
+                var s = page.st, out = []
+                if (s.racing > 1) out.push("⚡ trying " + s.racing + " releases, keeping the fastest")
+                if (s.speed !== undefined) out.push("↓ " + (s.speed >= 1048576 ? (s.speed / 1048576).toFixed(1) + " MB/s" : Math.round((s.speed || 0) / 1024) + " KB/s"))
+                if (s.seeds !== undefined) out.push(s.seeds + " seeds · " + (s.peers || 0) + " peers")
+                return out.join("   ·   ")
+            }
         }
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter; width: 800; height: 10; radius: 5; color: Theme.navy700

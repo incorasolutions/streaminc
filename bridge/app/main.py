@@ -48,7 +48,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0004.s0004.t0000.m0001.b0003.os0001"
+VERSION = "1.0-v0005.s0005.t0000.m0001.b0003.os0001"
 from contextlib import asynccontextmanager
 
 
@@ -899,14 +899,15 @@ async def _movie_source(tmdb_id: int) -> tuple[streaming.Source | None, dict | N
 @app.get("/api/movie/{tmdb_id}/status", dependencies=auth)
 async def movie_status(tmdb_id: int):
     src, item, m = await _movie_source(tmdb_id)
-    if not m:
-        return _none_status()
-    return await _status("movie", m["id"], src, item, f"/stream/movie/{tmdb_id}")
+    st = await _status("movie", m["id"], src, item, f"/stream/movie/{tmdb_id}") if m else _none_status()
+    return await _with_burn("movie", tmdb_id, st)
 
 
 @app.api_route("/stream/movie/{tmdb_id}", methods=["GET", "HEAD"], dependencies=auth)
 async def stream_movie(tmdb_id: int, request: Request):
     src, _, _ = await _movie_source(tmdb_id)
+    if not src and burns.get(f"movie:{tmdb_id}"):
+        return await burn_stream("movie", tmdb_id, request)          # not in the library: its Watch & burn
     if not src:
         raise HTTPException(404, "Nothing playable yet for this movie")
     if src.torrent:
@@ -1236,6 +1237,9 @@ async def _burn_query(kind: str, item_id: int) -> tuple[str, list[int], str, int
 
 
 _burn_links: dict[str, str] = {}      # release guid -> its download link (from the last searches)
+_burn_rows: dict[str, list[dict]] = {}  # burn key -> the releases last listed (for ⚡ Fastest)
+RACE_N, RACE_WINDOW, RACE_HEAD = 3, 45, 48 * 1024 * 1024
+indexer_stats = burn_mod.IndexerStats(_os_path.join(_os_path.dirname(burn_mod.FILE) or ".", "burn-indexers.json"))
 
 
 @app.get("/api/burn/{kind}/{item_id}/releases", dependencies=can_request)
@@ -1262,6 +1266,17 @@ async def burn_releases(kind: str, item_id: int):
                      "ageHours": round(max(0, now - pub) / 3600, 1), "infoHash": (r.get("infoHash") or "").lower() or None,
                      "approved": True, "rejections": [], **audio.describe({"title": r.get("title"), "languages": []})})
     rows.sort(key=lambda r: (-(r.get("seeders") or 0), -(r.get("size") or 0)))
+    # left out when there's anything better: dead torrents (no seeders) and indexers that keep being slow
+    alive = [r for r in rows if (r.get("seeders") or 0) > 0 and not indexer_stats.slow(r.get("indexer") or "")]
+    rows = alive or rows
+    rows.sort(key=lambda r: (-(r.get("seeders") or 0) * (0.5 + indexer_stats.score(r.get("indexer") or "")), -(r.get("size") or 0)))
+    _burn_rows[_burn_key(kind, item_id)] = rows
+    if len(rows) >= 2:
+        best = rows[:RACE_N]
+        rows = [{"guid": "auto", "indexerId": 0, "indexer": "streaminc", "title": f"⚡ Fastest: downloads the best {len(best)} "
+                 "at once and keeps the quickest", "size": best[0].get("size") or 0, "seeders": best[0].get("seeders"),
+                 "leechers": None, "quality": "⚡ Fastest", "ageHours": best[0].get("ageHours"), "infoHash": None,
+                 "approved": True, "rejections": []}] + rows
     return _limited_list(rows)
 
 
@@ -1279,6 +1294,9 @@ async def burn_start(kind: str, item_id: int, body: BurnBody):
     downloads."""
     key = _burn_key(kind, item_id)
     _, _, title, season, episode = await _burn_query(kind, item_id)
+    rows = _burn_rows.get(key) or []
+    if body.guid == "auto":
+        return await _burn_race(key, kind, item_id, title, season, episode, rows[:RACE_N])
     info_hash, err = body.infoHash, None
     link = _burn_links.get(body.guid)
     if link:
@@ -1292,8 +1310,88 @@ async def burn_start(kind: str, item_id: int, body: BurnBody):
             await prowlarr2.grab(body.guid, body.indexerId)
         except ProwlarrError as e:
             raise HTTPException(502, err or str(e))
-    burns.start(key, title=title, release=body.title, info_hash=info_hash, season=season, episode=episode)
+    it = burns.start(key, title=title, release=body.title, info_hash=info_hash, season=season, episode=episode)
+    it["indexer"] = next((r.get("indexer") for r in rows if r.get("guid") == body.guid), "") or ""
+    burns.save()
+    asyncio.create_task(_burn_measure_later(key))
     return {"ok": True, "stream": f"/stream/burn/{kind}/{item_id}"}
+
+
+async def _burn_race(key, kind, item_id, title, season, episode, cands: list[dict]) -> dict:
+    """⚡ Fastest: the best releases download at once; after RACE_WINDOW s (or as soon as one has enough to start
+    playing) the one that got furthest is kept and the others are deleted (they're this burn's own)."""
+    if not cands:
+        raise HTTPException(409, "Search again first (the list is gone)")
+    racers, errors = [], []
+    for r in cands:
+        try:
+            h = await burn_dl().add(*(await prowlarr2.fetch(_burn_links.get(r["guid"]) or "")), settings.burn_category or None)
+        except (ProwlarrError, BurnClientError) as e:
+            errors.append(str(e))
+            continue
+        if h and h not in [x["hash"] for x in racers]:
+            racers.append({"hash": h, "indexer": r.get("indexer") or "", "release": r.get("title") or ""})
+            for f in (burn_dl().no_seeding, burn_dl().ensure_streaming_mode):
+                try:
+                    await f(h)
+                except BurnClientError:
+                    pass
+    if not racers:
+        raise HTTPException(502, errors[0] if errors else "None of the releases could be added")
+    it = burns.start(key, title=title, release=racers[0]["release"], info_hash=racers[0]["hash"], season=season, episode=episode)
+    it.update(state="downloading", indexer=racers[0]["indexer"], race=racers, raceStart=time.time())
+    burns.save()
+    asyncio.create_task(_burn_measure_later(key))
+    return {"ok": True, "stream": f"/stream/burn/{kind}/{item_id}", "racing": len(racers)}
+
+
+async def _burn_race_step(it: dict, force: bool = False) -> None:
+    """Follow the race: the leader is the burn's download for now; settle when it's time (or forced: playback)."""
+    race = it.get("race")
+    if not race:
+        return
+    done = {}
+    for r in race:
+        try:
+            t = await burn_dl().torrent(r["hash"])
+        except BurnClientError:
+            t = None
+        done[r["hash"]] = float((t or {}).get("progress") or 0) * float((t or {}).get("size") or 0)
+    lead = max(race, key=lambda r: done[r["hash"]])
+    it.update(hash=lead["hash"], release=lead["release"], indexer=lead["indexer"])
+    elapsed = max(1.0, time.time() - float(it.get("raceStart") or time.time()))
+    if not (force or elapsed >= RACE_WINDOW or done[lead["hash"]] >= RACE_HEAD):
+        burns.save()
+        return
+    arr = await _arr_download_ids()
+    for r in race:
+        indexer_stats.record(r["indexer"], r is lead, done[r["hash"]] / elapsed)
+        if r is not lead and r["hash"] not in arr and "*unknown*" not in arr:
+            try:
+                await burn_dl().delete(r["hash"], files=True)
+            except BurnClientError:
+                pass
+    it.pop("race", None)
+    burns.save()
+
+
+async def _burn_measure_later(key: str) -> None:
+    """After the race window: settle a race; for a single pick, note how fast its indexer was."""
+    await asyncio.sleep(RACE_WINDOW)
+    it = burns.get(key)
+    if not it:
+        return
+    if it.get("race"):
+        await _burn_race_step(it, force=True)
+    elif it.get("hash") and it.get("indexer"):
+        try:
+            t = await burn_dl().torrent(it["hash"])
+        except BurnClientError:
+            return
+        if t:
+            got = float(t.get("progress") or 0) * float(t.get("size") or 0)
+            rate = got / max(1.0, time.time() - float(it.get("started") or time.time()))
+            indexer_stats.record(it["indexer"], rate >= burn_mod.MIN_RATE or float(t.get("progress") or 0) >= 1, rate)
 
 
 async def _burn_torrent(it: dict) -> dict | None:
@@ -1319,6 +1417,7 @@ async def burn_status(kind: str, item_id: int):
     if not it:
         return {"state": "none", "playable": False}
     try:
+        await _burn_race_step(it)
         t = await _burn_torrent(it)
     except BurnClientError as e:
         return {"state": "searching", "playable": False, "message": str(e)}
@@ -1332,7 +1431,9 @@ async def burn_status(kind: str, item_id: int):
     head = min(src.size, 48 * 1024 * 1024)
     return {"state": "downloading" if float(t.get("progress") or 0) < 1 else "ready", "playable": ready >= head,
             "progress": float(t.get("progress") or 0), "buffered": min(1.0, ready / max(1, head)),
-            "streamPath": f"/stream/burn/{kind}/{item_id}", "burn": True}
+            "streamPath": f"/stream/burn/{kind}/{item_id}", "burn": True,
+            "speed": int(t.get("dlspeed") or 0), "seeds": int(t.get("num_seeds") or 0), "peers": int(t.get("num_leechs") or 0),
+            "racing": len(it.get("race") or []), "release": it.get("release") or ""}
 
 
 @app.get("/stream/burn/{kind}/{item_id}", dependencies=auth)
@@ -1341,6 +1442,11 @@ async def burn_stream(kind: str, item_id: int, request: Request):
     it = burns.get(key)
     if not it or not it.get("hash"):
         raise HTTPException(404, "Not started (Watch & burn)")
+    if it.get("race"):
+        try:
+            await _burn_race_step(it, force=True)                     # playing: keep this one, the others go
+        except BurnClientError:
+            pass
     src = await streaming.torrent_source(burn_dl(), it["hash"], it.get("season"), it.get("episode"))
     if src is None:
         raise HTTPException(404, "The file isn't there yet")
@@ -1392,6 +1498,11 @@ async def _burn_delete(key: str) -> bool:
     it = burns.get(key)
     if not it:
         return False
+    if it.get("race"):
+        try:
+            await _burn_race_step(it, force=True)          # the race's other downloads go first
+        except BurnClientError:
+            return False
     h = it.get("hash")
     dl = burn_dl()
     if h and dl.enabled:
@@ -2237,12 +2348,15 @@ async def _episode_source(episode_id: int):
 @app.get("/api/episode/{episode_id}/status", dependencies=auth)
 async def episode_status(episode_id: int):
     src, item, _ = await _episode_source(episode_id)
-    return await _status("episode", episode_id, src, item, f"/stream/episode/{episode_id}")
+    st = await _status("episode", episode_id, src, item, f"/stream/episode/{episode_id}")
+    return await _with_burn("episode", episode_id, st)
 
 
 @app.api_route("/stream/episode/{episode_id}", methods=["GET", "HEAD"], dependencies=auth)
 async def stream_episode(episode_id: int, request: Request):
     src, _, _ = await _episode_source(episode_id)
+    if not src and burns.get(f"episode:{episode_id}"):
+        return await burn_stream("episode", episode_id, request)     # not in the library: its Watch & burn
     if not src:
         raise HTTPException(404, "Nothing playable yet for this episode")
     if src.torrent:
@@ -2251,6 +2365,18 @@ async def stream_episode(episode_id: int, request: Request):
 
 
 # --------------------------------------------------------------------------- status
+
+async def _with_burn(kind: str, item_id: int, st: dict) -> dict:
+    """Not in the library but there's a Watch & burn of it: its status (downloading / ready, Play from the burn), so
+    every app shows it as there. Watching it to the end burns it (/api/watch or /finished)."""
+    if st.get("playable") or st.get("state") not in (None, "none", "searching") or not burns.get(f"{kind}:{item_id}"):
+        return st
+    try:
+        b = await burn_status(kind, item_id)
+    except Exception:  # noqa: BLE001  (the burn client is away: the library's answer)
+        return st
+    return {**_none_status(), **b, "burn": True} if b.get("state") not in (None, "none") else st
+
 
 def _none_status() -> dict:
     return {"state": "none", "progress": 0.0, "buffered": 0.0, "playable": False, "streamPath": None}
@@ -2844,8 +2970,18 @@ async def watch_get(request: Request):
 
 @app.put("/api/watch", dependencies=auth)
 async def watch_put(body: dict[str, Any], request: Request):
-    """Changes from one device (newest wins); returns everything, so the device can catch up too."""
-    return await asyncio.to_thread(_watch_store().merge, _account(request), body)
+    """Changes from one device (newest wins); returns everything, so the device can catch up too. A Watch & burn
+    watched to the end (any app, any player) is burned."""
+    out = await asyncio.to_thread(_watch_store().merge, _account(request), body)
+    done = {k for k, v in ((body or {}).get("marks") or {}).items() if isinstance(v, dict) and v.get("w")}
+    for key, v in ((body or {}).get("progress") or {}).items():
+        p = (v.get("p") or {}) if isinstance(v, dict) else {}
+        if isinstance(p, dict) and p.get("durationMs") and (p.get("positionMs") or 0) / p["durationMs"] >= burn_mod.WATCHED:
+            done.add(key)
+    for key in done:
+        if isinstance(key, str) and burns.get(key):
+            await _burn_delete(key)
+    return out
 
 
 @app.get("/api/users", dependencies=owner)
