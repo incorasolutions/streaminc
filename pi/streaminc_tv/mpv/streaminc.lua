@@ -9,6 +9,22 @@ local mp = require "mp"
 local assdraw = require "mp.assdraw"
 local utils = require "mp.utils"
 
+-- A held key steps calmly: one step on press, then (held over 0.6 s) at most 5 steps a second. Over HDMI-CEC the
+-- TV's "released" can come late, and an unthrottled repeat runs through a whole menu in a blink.
+local function steady(fn)
+    local down_at, last = 0, 0
+    return function(e)
+        local now = mp.get_time()
+        if e.event == "down" or e.event == "press" then
+            down_at, last = now, now
+            fn()
+        elseif e.event == "repeat" and now - down_at >= 0.6 and now - last >= 0.2 then
+            last = now
+            fn()
+        end
+    end
+end
+
 local info = mp.create_osd_overlay("ass-events")
 local menu = mp.create_osd_overlay("ass-events")
 local hide_timer = nil
@@ -300,8 +316,8 @@ local function open_menu(title, items)
         close_menu()
         if it and it.action then it.action() end
     end
-    mp.add_forced_key_binding("UP", "streaminc-menu-UP", function() move(-1) end, {repeatable = true})
-    mp.add_forced_key_binding("DOWN", "streaminc-menu-DOWN", function() move(1) end, {repeatable = true})
+    mp.add_forced_key_binding("UP", "streaminc-menu-UP", steady(function() move(-1) end), {repeatable = true, complex = true})
+    mp.add_forced_key_binding("DOWN", "streaminc-menu-DOWN", steady(function() move(1) end), {repeatable = true, complex = true})
     for _, k in ipairs({"ENTER", "KP_ENTER", "SPACE", "RIGHT"}) do mp.add_forced_key_binding(k, "streaminc-menu-" .. k, choose) end
     for _, k in ipairs({"ESC", "BS", "LEFT", "MENU", "CLOSE_WIN"}) do mp.add_forced_key_binding(k, "streaminc-menu-" .. k, close_menu) end
     draw_info()
@@ -495,8 +511,8 @@ local function switch_row(d)
 end
 
 osd_bind = function()
-    mp.add_forced_key_binding("LEFT", "streaminc-osd-LEFT", function() move(-1) end, {repeatable = true})
-    mp.add_forced_key_binding("RIGHT", "streaminc-osd-RIGHT", function() move(1) end, {repeatable = true})
+    mp.add_forced_key_binding("LEFT", "streaminc-osd-LEFT", steady(function() move(-1) end), {repeatable = true, complex = true})
+    mp.add_forced_key_binding("RIGHT", "streaminc-osd-RIGHT", steady(function() move(1) end), {repeatable = true, complex = true})
     mp.add_forced_key_binding("DOWN", "streaminc-osd-DOWN", function() switch_row(1) end)
     mp.add_forced_key_binding("UP", "streaminc-osd-UP", function() switch_row(-1) end)
     for _, k in ipairs({"ENTER", "KP_ENTER"}) do mp.add_forced_key_binding(k, "streaminc-osd-" .. k, press) end

@@ -24,6 +24,17 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0004 s.0004 m.0001 (2026-12-03): the search keyboard works with the remote; menus don't run away
+
+`1.0-v0004.s0004.t0000.m0001.b0002.os0001` — the TV box; the bridge only carries the version; the apps are unchanged.
+
+- **Search keyboard (movies & series, music)**: → / ← now move between the keys (they used to jump straight to the
+  results, or do nothing), ↑ moves up a row and only leaves for the top bar from the top row, ↓ on the bottom row
+  stays on the keyboard, so **Search** (bottom right) can be reached. → past the right edge goes to the results.
+- **Player menus (subtitles, audio, settings…) and the bar no longer run away**: over HDMI-CEC the TV's "button
+  released" can come late and the key was repeated ~40 times a second. Now a held key steps once, then (after 0.6 s)
+  at most 5 times a second, in the player and in every screen; OK / Back / Menu never repeat.
+
 ## 1.0 · v.0003 s.0003 (2026-12-01): Watch & burn with Transmission
 
 `1.0-v0003.s0003.t0000.m0000.b0002.os0001` — the bridge (and the TV box package, same version); the apps are unchanged.

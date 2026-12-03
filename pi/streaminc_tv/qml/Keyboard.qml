@@ -7,6 +7,11 @@ FocusScope {
     property bool numbers: false
     property string doneText: "Done"
     signal done()
+    // At an edge the arrow leaves the keyboard: the page decides where to (results, top bar…). Pages use these, never
+    // Keys.onRightPressed & co. on the keyboard (those run before the keyboard's own arrows and swallow them).
+    signal exitLeft()
+    signal exitRight()
+    signal exitUp()
     readonly property var letters: ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u","v","w","x","y","z",
         "1","2","3","4","5","6","7","8","9","0",".",":","/","-","_","@"]
     readonly property var digits: ["1","2","3","4","5","6","7","8","9","0"]
@@ -40,10 +45,10 @@ FocusScope {
     }
     Keys.onPressed: (e) => {
         var n = keys.length
-        if (e.key === Qt.Key_Left) { if (current % cols > 0) current--; else { e.accepted = false; return } }
-        else if (e.key === Qt.Key_Right) { if (current % cols < cols - 1 && current + 1 < n) current++; else { e.accepted = false; return } }
-        else if (e.key === Qt.Key_Up) { if (current - cols >= 0) current -= cols; else { e.accepted = false; return } }
-        else if (e.key === Qt.Key_Down) { if (current + cols < n) current += cols; else if (Math.floor(current / cols) < Math.floor((n - 1) / cols)) current = n - 1; else { e.accepted = false; return } }
+        if (e.key === Qt.Key_Left) { if (current % cols > 0) current--; else exitLeft() }
+        else if (e.key === Qt.Key_Right) { if (current % cols < cols - 1 && current + 1 < n) current++; else exitRight() }
+        else if (e.key === Qt.Key_Up) { if (current - cols >= 0) current -= cols; else exitUp() }
+        else if (e.key === Qt.Key_Down) { if (current + cols < n) current += cols; else if (Math.floor(current / cols) < Math.floor((n - 1) / cols)) current = n - 1 }
         else if (Theme.isOk(e.key) && e.key !== Qt.Key_Space) press(keys[current])
         else if (e.key === Qt.Key_Backspace && text.length > 0) text = text.slice(0, -1)
         else if (e.key >= Qt.Key_0 && e.key <= Qt.Key_9 && e.text) text += e.text

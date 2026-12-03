@@ -46,7 +46,7 @@ FocusScope {
             id: kb; focus: true; doneText: "Search"
             onTextChanged: debounce.restart()
             onDone: { page.search(); if (rows.count) rows.forceActiveFocus() }
-            Keys.onRightPressed: (e) => { if (rows.count) rows.forceActiveFocus() }
+            onExitRight: if (rows.count) rows.forceActiveFocus()
         }
     }
     ListView {

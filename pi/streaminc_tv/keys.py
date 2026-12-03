@@ -60,9 +60,47 @@ def translate(key: int, scan: int) -> int | None:
     return None
 
 
+_ARROWS = {int(Qt.Key_Up), int(Qt.Key_Down), int(Qt.Key_Left), int(Qt.Key_Right)}
+HOLD, STEP = 0.6, 0.2          # a held arrow repeats after 0.6 s, at most 5 steps a second
+
+
+class Repeat:
+    """Calm key repeat. Over HDMI-CEC the TV's "released" can come late; the system then repeats the key 25 times a
+    second and a list or menu runs away. Held arrows step calmly; OK / Back / Menu never repeat."""
+
+    def __init__(self):
+        self.down: dict[int, float] = {}
+        self.last: dict[int, float] = {}
+
+    def allow(self, key: int, auto: bool, now: float) -> bool:
+        if not auto:
+            self.down[key] = self.last[key] = now
+            return True
+        if key not in _ARROWS:
+            return False
+        first = self.down.setdefault(key, now)
+        if now - first < HOLD or now - self.last.get(key, 0) < STEP:
+            return False
+        self.last[key] = now
+        return True
+
+
 class RemoteKeys(QObject):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.repeat = Repeat()
+
     def eventFilter(self, obj, event):
         t = event.type()
+        if t == QEvent.KeyPress and event.isAutoRepeat():
+            import time
+            key = translate(int(event.key()), int(event.nativeScanCode())) or int(event.key())
+            if not self.repeat.allow(key, True, time.monotonic()):
+                return True
+        elif t == QEvent.KeyPress and not getattr(event, "_streaminc", False):
+            import time
+            key = translate(int(event.key()), int(event.nativeScanCode())) or int(event.key())
+            self.repeat.allow(key, False, time.monotonic())
         if t in (QEvent.KeyPress, QEvent.KeyRelease) and not getattr(event, "_streaminc", False):
             new = translate(int(event.key()), int(event.nativeScanCode()))
             if new is not None and new != int(event.key()):

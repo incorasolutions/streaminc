@@ -43,3 +43,15 @@ def test_ok_button_reaches_the_screen():
         QCoreApplication.sendEvent(v, QKeyEvent(QEvent.KeyPress, Qt.Key(0), Qt.NoModifier, scan, 0, 0, ""))
     QCoreApplication.sendEvent(v, QKeyEvent(QEvent.KeyPress, Qt.Key_Back, Qt.NoModifier, 166, 0, 0, ""))
     assert item.property("oks") == 2 and item.property("backs") == 1
+
+
+def test_held_keys_step_calmly():
+    """A late "released" over HDMI-CEC makes the system repeat a key 25 times a second: held arrows step after 0.6 s at
+    most 5 times a second, OK / Back never repeat (a menu or the subtitles list don't run away)."""
+    from streaminc_tv.keys import Repeat
+    r = Repeat()
+    up, ok = int(Qt.Key_Up), int(Qt.Key_Return)
+    assert r.allow(up, False, 10.0)
+    steps = [t for t in [10.0 + i * 0.04 for i in range(1, 50)] if r.allow(up, True, t)]   # 2 s of repeats at 25/s
+    assert 5 <= len(steps) <= 8 and steps[0] >= 10.6
+    assert r.allow(ok, False, 20.0) and not any(r.allow(ok, True, 20.0 + i * 0.04) for i in range(1, 30))

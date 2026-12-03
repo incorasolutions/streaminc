@@ -5,6 +5,7 @@ FocusScope {
     id: page
     property var results: null
     property string shown: ""
+    readonly property int kbAt: kb.current
     Timer { id: debounce; interval: 600; onTriggered: page.search() }
     function search() {
         var q = kb.text.trim()
@@ -23,8 +24,8 @@ FocusScope {
             id: kb; focus: true; doneText: "Search"
             onTextChanged: debounce.restart()
             onDone: { page.search(); if (rows.count) rows.forceActiveFocus() }
-            Keys.onRightPressed: (e) => { if (rows.count) rows.forceActiveFocus() }
-            Keys.onUpPressed: top.focusIt()
+            onExitRight: if (rows.count) rows.forceActiveFocus()
+            onExitUp: top.focusIt()
         }
     }
     ListView {

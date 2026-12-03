@@ -53,7 +53,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0003 s.0003 t.0000 m.0000 b.0002 os.0001</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0004 s.0004 t.0000 m.0001 b.0002 os.0001</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open

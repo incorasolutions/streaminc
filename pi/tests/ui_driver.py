@@ -190,7 +190,11 @@ steps = [
     (1000, lambda: key(Qt.Key_Escape)),                                                      # the episode page → Home
     (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right), key(Qt.Key_Return))),                    # Search
     (800, lambda: (check("search", page() == "SearchPage", page()), [key(k) for k in (Qt.Key_B, Qt.Key_R, Qt.Key_E, Qt.Key_A, Qt.Key_K)])),
-    (1500, lambda: (shot("13-search"), check("search results", "Breaking Bad" in json.dumps(var(nav.property("currentItem").property("results"))), ""), key(Qt.Key_Down, 6), key(Qt.Key_Right, 5), key(Qt.Key_Return))),
+    (1500, lambda: (shot("13-search"), check("search results", "Breaking Bad" in json.dumps(var(nav.property("currentItem").property("results"))), ""), key(Qt.Key_Down, 6), key(Qt.Key_Right, 5))),
+    # the keyboard keeps ↓ on its bottom row and moves with →: "Search" (bottom right) is reachable; OK on it → results
+    (300, lambda: (check("keyboard → reaches Search", nav.property("currentItem").property("kbAt") == 45,
+                         nav.property("currentItem").property("kbAt")), key(Qt.Key_Return))),
+    (600, lambda: (key(Qt.Key_Right, 4), key(Qt.Key_Return))),
     (800, lambda: key(Qt.Key_Return)),                                                       # Breaking Bad
     (1500, lambda: (check("series", page() in ("DetailsPage", "EpisodesPage"), page()), shot("14-series"),
                     page() == "DetailsPage" and key(Qt.Key_Return))),                                        # OK on Season 1: its episodes

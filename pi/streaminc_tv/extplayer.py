@@ -95,7 +95,7 @@ class Player(QObject):
                 "--deband=no", "--vd-lavc-threads=4", "--framedrop=vo",
                 f"--hwdec={hwdec}", "--cache=yes", "--volume=100", "--demuxer-max-bytes=150MiB", "--network-timeout=60",
                 "--sub-auto=no", "--audio-display=no", "--screenshot-template=", "--save-position-on-quit=no",
-                "--osd-duration=2500", "--osd-font-size=40", "--osd-on-seek=no",
+                "--osd-duration=2500", "--native-keyrepeat=no", "--input-ar-delay=600", "--input-ar-rate=5", "--osd-font-size=40", "--osd-on-seek=no",
                 # streaminc's overlay and menus for the remote (mpv's own controls need a mouse)
                 "--osc=no", f"--scripts-append={os.path.join(HERE, 'mpv', 'streaminc.lua')}",
                 # subtitle background and size chosen in the player (⚙), kept on the box
