@@ -44,6 +44,11 @@ FocusScope {
             text: "Hardware video decoding: " + (on ? "on" : "off (the processor plays up to 1080p)")
             onClicked: { api.setSetting("hwdec", on ? "no" : "on"); on = !on }
         }
+        Btn {
+            property bool on: api.setting("youtubeHidden") !== "1"
+            text: "YouTube in the top bar: " + (on ? "shown" : "hidden")
+            onClicked: { api.setSetting("youtubeHidden", on ? "1" : ""); on = !on; app.toast("Shown from the next page you open") }
+        }
         Text {
             visible: !!page.update && !page.update.available
             text: !page.update ? "" : (page.update.version ? (page.update.newer ? "The bridge has " + page.update.version + " (it can't be installed from here: run sudo apt install on the box)"

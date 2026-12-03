@@ -182,6 +182,22 @@ class Player(QObject):
         args.append(url)
         self._launch(args)
 
+    @Slot(str, str, str)
+    def playYoutube(self, url: str, title: str, hwdec: str):
+        """A video from the YouTube page (its own call: the trailers' stays as it is). yt-dlp finds it (no account);
+        up to 1080p, H.264 first (smooth on a Pi); the player's bar for seeking."""
+        from . import ytdlp
+        ipc = os.path.join(self.folder, f"mpv-{secrets.token_hex(4)}.sock")
+        args = self._common(ipc, os.path.join(HERE, "mpv", "movie.conf"), hwdec or "no")
+        args += [f"--force-media-title={title}", "--ytdl=yes",
+                 "--ytdl-format=bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/best[height<=1080][vcodec^=avc1]/best[height<=1080]/best"]
+        own = ytdlp.usable(prefs_folder())
+        if own:
+            args.append(f"--script-opts-append=ytdl_hook-ytdl_path={own}")
+        self._pending_subs = []
+        args.append(url)
+        self._launch(args)
+
     @Slot(str, int)
     def playMusic(self, urls_json: str, index: int):
         """Music: the songs in one playlist, sound only (no window), so streaminc's screens stay on the TV and you

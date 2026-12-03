@@ -233,6 +233,14 @@ class Backend(QObject):
     def sameLanguage(self, a: str, b: str) -> bool:
         return same_language(a, b)
 
+    # ---------------------------------------------------------------- YouTube (yt-dlp on the box, no account)
+
+    @Slot(str, result=QObject)
+    def youtubeSearch(self, query: str) -> Reply:
+        from . import youtube
+        from .extplayer import prefs_folder
+        return self._run(lambda: youtube.search(query, prefs_folder()))
+
     # ---------------------------------------------------------------- this box's own settings
 
     @Slot(str, result=str)

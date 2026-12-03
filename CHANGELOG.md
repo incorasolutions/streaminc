@@ -24,6 +24,18 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0003 (2026-12-03): YouTube on the TV box
+
+`1.0-v0004.s0004.t0000.m0001.b0003.os0001` — the TV box; the bridge only carries the version; the apps are unchanged.
+
+- **YouTube** in the top bar (between Music and Settings): search with the on-screen keyboard, results as
+  thumbnails (title, channel, views, length), OK plays the video in the player (its bar for seeking, Back stops).
+  No account and no API key: yt-dlp on the box (the same weekly-updated copy as the trailers). Opens on your last
+  search.
+- Its own page and its own play call: the trailers (TrailerPage, playTrailer) are unchanged; a test checks it.
+- **Not shown on Kids profiles** (YouTube isn't filtered for children). Settings → "YouTube in the top bar" hides it
+  for everyone.
+
 ## 1.0 · v.0004 s.0004 m.0001 (2026-12-03): the search keyboard works with the remote; menus don't run away
 
 `1.0-v0004.s0004.t0000.m0001.b0002.os0001` — the TV box; the bridge only carries the version; the apps are unchanged.

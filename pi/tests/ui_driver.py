@@ -140,6 +140,9 @@ steps = [
     (800, lambda: (check("switch profile", page() == "ProfilesPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),
     (600, lambda: (shot("04-pin"), key(Qt.Key_1), key(Qt.Key_2), key(Qt.Key_3), key(Qt.Key_4))),   # PIN for Main
     (1500, lambda: (check("main after PIN", page() == "HomePage" and not backend.profileKids, backend.profileName), shot("05-home"))),
+    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 5), key(Qt.Key_Return))),               # YouTube (not on Kids profiles)
+    (1000, lambda: (check("youtube page", page() == "YouTubePage", page()), shot("05c-youtube"), key(Qt.Key_Escape))),
+    (800, lambda: (check("back home from YouTube", page() == "HomePage", page()), key(Qt.Key_Up, 8))),
     (0, lambda: key(Qt.Key_Down, 2)),                                                        # onto Recently added: its ratings show
     (1500, lambda: (check("ratings on the home page (IMDb, Rotten Tomatoes, TMDB)", "Rotten Tomatoes" in json.dumps(var(nav.property("currentItem").property("ratingsFor")) or {}), ""),
                     shot("05b-home-ratings"), key(Qt.Key_Up, 2))),
