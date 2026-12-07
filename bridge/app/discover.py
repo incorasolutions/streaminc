@@ -137,6 +137,8 @@ def tmdb_card(i: dict, kind: str, library: "LibraryIndex") -> dict | None:
         "genres": [gmap[g] for g in i.get("genre_ids", []) if g in gmap][:3],
         "inLibrary": in_lib,
         "hasFile": tmdb_id in library.movie_files if kind == "movie" else False,
+        "releaseDate": date or None,
+        "upcoming": bool(date) and date > _today(),
     }
 
 
@@ -318,6 +320,26 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
             data = await tmdb.get("/movie/upcoming", region=region)
             return cards(data["results"], "movie")
 
+        soon, year_out = (today + dt.timedelta(days=1)).isoformat(), (today + dt.timedelta(days=365)).isoformat()
+
+        @row("Most anticipated movies", "Coming in the next months, add them now", "wide")
+        async def _():
+            q = {"primary_release_date.gte": soon, "primary_release_date.lte": year_out}
+            data, data2 = await asyncio.gather(
+                tmdb.get("/discover/movie", sort_by="popularity.desc", **q),
+                tmdb.get("/discover/movie", sort_by="popularity.desc", page=2, **q))
+            items = cards(data["results"] + data2["results"], "movie", 30)
+            hero_pool.extend(c for c in items[:3] if c["fanart"])
+            return items
+
+        @row("Upcoming series", "New shows on the way")
+        async def _():
+            q = {"first_air_date.gte": soon, "first_air_date.lte": year_out}
+            data, data2 = await asyncio.gather(
+                tmdb.get("/discover/tv", sort_by="popularity.desc", **q),
+                tmdb.get("/discover/tv", sort_by="popularity.desc", page=2, **q))
+            return cards(data["results"] + data2["results"], "tv", 30)
+
         @row("Hidden gems", f"Highly rated picks for your {weekday}")
         async def _():
             page = _seed("gems").randint(1, 15)
@@ -455,3 +477,12 @@ async def explore(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient, kind: str = 
 
     items = [c for c in (tmdb_card(i, kind, library) for i in data.get("results", [])) if c]
     return {"items": items, "page": page, "totalPages": min(int(data.get("total_pages") or 1), 50)}
+
+
+async def by_imdb(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient, imdb_id: str) -> dict:
+    """A title by its IMDb id (tt…), e.g. pasted from an IMDb link: {"movies": [...], "series": [...]}."""
+    library = await library_index(radarr, sonarr)
+    d = await tmdb.get(f"/find/{imdb_id}", ttl=7 * 86400, external_source="imdb_id")
+    movies = [c for c in (tmdb_card(i, "movie", library) for i in d.get("movie_results") or []) if c]
+    series = [c for c in (tmdb_card(i, "tv", library) for i in d.get("tv_results") or []) if c]
+    return {"movies": movies, "series": series}

@@ -24,6 +24,25 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0007 s.0007 b.0004 (2026-12-07): a new TV box home — what's hot first, what's coming, no empty tiles
+
+`1.0-v0007.s0007.t0000.m0001.b0004.os0001` — the bridge and the TV box; the apps are unchanged (they get the new
+rows, pictures and IMDb search from the bridge).
+
+- **TV box home, redesigned**: a big banner on top that cycles through today's hot titles every 9 s (◀ ▶ to flip,
+  OK to open, a dot per title), labelled 🔥 HOT RIGHT NOW, ✓ ON YOUR SERVER or ⏳ COMING <date>. Under it the hot
+  rows come first — Trending today, New episodes today, In cinemas now, New on streaming this week, Trending series
+  today, Trending series this week, New series, Most anticipated movies, Upcoming series, Coming soon to cinemas —
+  then "Recently added on your server", the other discovery rows, and your movies / series at the bottom.
+- **What's coming** (bridge, every device): two new home rows, **Most anticipated movies** and **Upcoming series**
+  — the most awaited titles out in the next 12 months, worldwide (not only the cinema release in your region), so
+  far-off titles show up. Add them now; they download when they're out. Cards now carry the release date.
+- **Search by IMDb**: type or paste an IMDb id or link (`tt…`) in search and you get exactly that title.
+- **No more empty tiles** (bridge, every device): any movie or series — on your server, in search or on a details
+  page — that Radarr / Sonarr has no poster, backdrop or plot for gets them from TMDB (by TMDB, TVDB or IMDb id),
+  kept in the bridge's metadata folder. The library never waits more than a few seconds for this; whatever is left
+  fills in the background and is there next time.
+
 ## 1.0 · v.0006 s.0006 (2026-12-07): subtitles grouped by service, Romanian first, the last one remembered
 
 `1.0-v0006.s0006.t0000.m0001.b0003.os0001` — the bridge and the TV box; the apps are unchanged (they get the new

@@ -131,22 +131,22 @@ steps = [
     (2500, lambda: (check("profiles first", page() == "ProfilesPage", page()), shot("01-profiles"))),
     (0, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                  # Ana (Kids)
     (1500, lambda: (check("kids home", page() == "HomePage" and backend.profileKids, page()), shot("02-home-kids"))),
-    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 6), key(Qt.Key_Return))),               # → past Settings: the box menu
+    (0, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Right, 6), key(Qt.Key_Return))),               # → past Settings: the box menu
     (800, lambda: (shot("02b-box-menu"), key(Qt.Key_Down), key(Qt.Key_Down), key(Qt.Key_Up), key(Qt.Key_Up), key(Qt.Key_Return))),  # ↓↓↑↑ in the menu: Switch profile
     (1200, lambda: (check("↑/↓ stay in the box menu", page() == "ProfilesPage", page()), key(Qt.Key_Escape))),
-    (800, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 5), key(Qt.Key_Return))),               # Settings
+    (800, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Right, 5), key(Qt.Key_Return))),               # Settings
     (800, lambda: (check("settings", page() == "SettingsPage", page()), shot("03-settings"))),
     (0, lambda: key(Qt.Key_Return)),                                                         # Profile: switch
     (800, lambda: (check("switch profile", page() == "ProfilesPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),
     (600, lambda: (shot("04-pin"), key(Qt.Key_1), key(Qt.Key_2), key(Qt.Key_3), key(Qt.Key_4))),   # PIN for Main
     (1500, lambda: (check("main after PIN", page() == "HomePage" and not backend.profileKids, backend.profileName), shot("05-home"))),
-    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 5), key(Qt.Key_Return))),               # YouTube (not on Kids profiles)
+    (0, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Right, 5), key(Qt.Key_Return))),               # YouTube (not on Kids profiles)
     (1000, lambda: (check("youtube page", page() == "YouTubePage", page()), shot("05c-youtube"), key(Qt.Key_Escape))),
     (800, lambda: (check("back home from YouTube", page() == "HomePage", page()), key(Qt.Key_Up, 8))),
-    (0, lambda: key(Qt.Key_Down, 2)),                                                        # onto Recently added: its ratings show
+    (0, lambda: (check("home banner", (nav.property("currentItem").property("heroCount") or 0) > 0, nav.property("currentItem").property("heroCount")), shot("05a-home-banner"), key(Qt.Key_Down, 3))),   # ↓ banner, ↓ rows: onto Recently added
     (1500, lambda: (check("ratings on the home page (IMDb, Rotten Tomatoes, TMDB)", "Rotten Tomatoes" in json.dumps(var(nav.property("currentItem").property("ratingsFor")) or {}), ""),
-                    shot("05b-home-ratings"), key(Qt.Key_Up, 2))),
-    (0, lambda: (key(Qt.Key_Down, 2), key(Qt.Key_Return))),                                  # the top bar keeps the remote: ↓ Continue watching, ↓ Recently added, OK
+                    shot("05b-home-ratings"), key(Qt.Key_Up, 3))),
+    (0, lambda: (key(Qt.Key_Down, 3), key(Qt.Key_Return))),                                  # the top bar keeps the remote: ↓ banner, ↓ Continue watching, ↓ Recently added, OK
     (1500, lambda: (check("details", page() == "DetailsPage", page()), shot("06-details"))),
     (0, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                    # Subtitles
     (1500, lambda: (check("subtitles page", page() == "SubtitlesPage", page()), shot("08-subtitles"), key(Qt.Key_Down), key(Qt.Key_Return))),
@@ -176,7 +176,7 @@ steps = [
     (0, lambda: key(Qt.Key_Escape)),                                                         # Home
     (1500, lambda: (check("continue watching row", [r["title"] for r in rows()][:1] == ["Continue watching"], [r["title"] for r in rows()]), shot("12-home-continue"))),
     # an episode in Continue watching opens like a movie: Resume / Play from start (it doesn't just start playing)
-    (0, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Down))),                                     # top bar, ↓ Continue watching
+    (0, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Down, 2))),                                  # top bar, ↓ banner, ↓ Continue watching
     (600, lambda: (key(Qt.Key_Right), key(Qt.Key_Return))),                                  # its 2nd: the episode
     (1500, lambda: (check("episode opens like a movie", page() == "EpisodeInfoPage" and not player.property("running"), page()),
                     check("resume offered at 9:55", abs((nav.property("currentItem").property("resumeAt") or 0) - 595) < 1, nav.property("currentItem").property("resumeAt")),
@@ -192,7 +192,7 @@ steps = [
                           nav.property("currentItem").property("at")), key(Qt.Key_Escape))),
     (1000, lambda: key(Qt.Key_Escape)),                                                      # the series page
     (1000, lambda: key(Qt.Key_Escape)),                                                      # the episode page → Home
-    (0, lambda: (key(Qt.Key_Up), key(Qt.Key_Right), key(Qt.Key_Return))),                    # Search
+    (0, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Right), key(Qt.Key_Return))),                    # Search
     (800, lambda: (check("search", page() == "SearchPage", page()), [key(k) for k in (Qt.Key_B, Qt.Key_R, Qt.Key_E, Qt.Key_A, Qt.Key_K)])),
     (1500, lambda: (shot("13-search"), check("search results", "Breaking Bad" in json.dumps(var(nav.property("currentItem").property("results"))), ""), key(Qt.Key_Down, 6), key(Qt.Key_Right, 5))),
     # the keyboard keeps ↓ on its bottom row and moves with →: "Search" (bottom right) is reachable; OK on it → results
@@ -225,7 +225,7 @@ steps = [
                    key(Qt.Key_Up, 4))),
     (800, lambda: check("back up: the series' title in view", page_scroll() == 0, page_scroll())),
     (0, lambda: (key(Qt.Key_Escape), key(Qt.Key_Escape))),
-    (1000, lambda: (key(Qt.Key_Up), key(Qt.Key_Right, 3), key(Qt.Key_Return))),               # Live TV
+    (1000, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Right, 3), key(Qt.Key_Return))),               # Live TV
     (1500, lambda: (check("live", page() == "LivePage", page()), check("the top bar keeps the remote", focus_in_top_bar(), ""), shot("16-live"), key(Qt.Key_Down), key(Qt.Key_Return))),
     (3500, lambda: (check("live player", page() == "LivePlayerPage", page()), check("live plays", player.property("position") > 0.3, player.property("position")),
                     shot("17-live-player"), player.command(["playlist-next"]))),

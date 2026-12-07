@@ -1,15 +1,24 @@
 import QtQuick
 import QtQuick.Controls
 
-// Home: Continue watching, Recently added, your movies and series, and the Discover rows.
+// Home: a big rotating banner of what's hot, then Continue watching, what's trending and new (in cinemas, on
+// streaming, new episodes…), and your own server lower down.
 FocusScope {
     id: page
     property var rows: []
-    property var hero: null
+    property var heroes: []          // the banner: hot titles with a big picture (the bridge's daily pick)
+    property int heroAt: 0
+    readonly property int heroCount: heroes.length
+    readonly property var hero: heroes.length ? heroes[heroAt % heroes.length] : null
+    readonly property bool inRows: list.activeFocus
     property bool loading: true
     property var lib: null
     property var disc: null
 
+    // What's hot first (the bridge's daily discovery rows), your own server lower down.
+    readonly property var hotOrder: ["Top 10 today", "New episodes today", "In cinemas now", "New on streaming this week",
+                                     "Top 10 series today", "Trending series this week", "New series", "Most anticipated movies", "Upcoming series", "Coming soon to cinemas"]
+    readonly property var renames: ({ "Top 10 today": "Trending today", "Top 10 series today": "Trending series today" })
     function build() {
         var out = []
         var prog = []
@@ -18,18 +27,24 @@ FocusScope {
         prog.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0) })
         if (prog.length) out.push({ title: "Continue watching", kind: "continue", wide: false, items: prog.slice(0, 20).map(function (w) {
             return { title: w.target.title, poster: w.target.poster, progress: w.durationMs > 0 ? w.positionMs / w.durationMs : 0, entry: w } }) })
+        var drows = ((disc && disc.rows) || []).filter(function (r) { return r.items && r.items.length })
+        function discRow(r) { return { title: page.renames[r.title] || r.title, items: r.items, wide: r.style === "wide" } }
+        var hot = [], rest = []
+        drows.forEach(function (r) { (hotOrder.indexOf(r.title) >= 0 ? hot : rest).push(r) })
+        hot.sort(function (a, b) { return hotOrder.indexOf(a.title) - hotOrder.indexOf(b.title) })
+        hot.forEach(function (r) { out.push(discRow(r)) })
+        var recent = []
         if (lib) {
-            var all = (lib.movies || []).concat(lib.series || []).filter(function (m) { return m.addedAt })
-            all.sort(function (a, b) { return (b.addedAt || 0) - (a.addedAt || 0) })
-            if (all.length) out.push({ title: "Recently added", items: all.slice(0, 24) })
-            if ((lib.movies || []).length) out.push({ title: "Movies on the server", items: lib.movies.slice().sort(function (a, b) { return (a.title || "").localeCompare(b.title || "") }) })
-            if ((lib.series || []).length) out.push({ title: "Series on the server", items: lib.series.slice().sort(function (a, b) { return (a.title || "").localeCompare(b.title || "") }) })
+            recent = (lib.movies || []).concat(lib.series || []).filter(function (m) { return m.addedAt })
+            recent.sort(function (a, b) { return (b.addedAt || 0) - (a.addedAt || 0) })
         }
-        if (disc) {
-            for (var i = 0; i < (disc.rows || []).length; i++) if (disc.rows[i].items && disc.rows[i].items.length)
-                out.push({ title: disc.rows[i].title, items: disc.rows[i].items, wide: disc.rows[i].style === "wide" })
-            if (!hero && disc.hero && disc.hero.length) hero = disc.hero[0]
+        if (recent.length) out.push({ title: "Recently added on your server", items: recent.slice(0, 24) })
+        rest.forEach(function (r) { out.push(discRow(r)) })
+        if (lib) {
+            if ((lib.movies || []).length) out.push({ title: "Your movies", items: lib.movies.slice().sort(function (a, b) { return (a.title || "").localeCompare(b.title || "") }) })
+            if ((lib.series || []).length) out.push({ title: "Your series", items: lib.series.slice().sort(function (a, b) { return (a.title || "").localeCompare(b.title || "") }) })
         }
+        if (disc && disc.hero && disc.hero.length && !heroes.length) heroes = disc.hero.filter(function (h) { return h && h.fanart }).slice(0, 8)
         var keep = list.currentIndex
         rows = out
         if (keep >= 0 && keep < out.length) list.currentIndex = keep
@@ -55,25 +70,72 @@ FocusScope {
     // opened from the top bar (or at start): the top bar keeps the remote, ↓ goes into the rows;
     // back from a title: the rows, where you were
     StackView.onActivated: { app.refreshWatch(build); if (opened) list.forceActiveFocus(); else { opened = true; top.focusIt() } }
+    function intoBanner() { if (heroes.length) banner.forceActiveFocus(); else { list.currentIndex = 0; list.forceActiveFocus() } }
 
     Image {
         id: backdrop
         anchors.fill: parent
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
-        opacity: 0.35
-        property var cur: list.currentItem && list.currentItem.currentMedia ? list.currentItem.currentMedia : page.hero
+        opacity: page.inRows ? 0.35 : 0.85
+        Behavior on opacity { NumberAnimation { duration: 300 } }
+        property var cur: page.inRows && list.currentItem && list.currentItem.currentMedia ? list.currentItem.currentMedia : page.hero
         source: cur && cur.fanart ? api.asset(cur.fanart) : ""
         sourceSize.width: 1280
     }
     Rectangle { anchors.fill: parent; gradient: Gradient { GradientStop { position: 0; color: "#80060C1C" } GradientStop { position: 0.55; color: "#F0060C1C" } GradientStop { position: 1; color: Theme.navy950 } } }
+    Rectangle {      // the banner: the picture shows on the right, the words read on the left
+        anchors.fill: parent; visible: !page.inRows
+        gradient: Gradient { orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: "#E6060C1C" } GradientStop { position: 0.55; color: "#66060C1C" } GradientStop { position: 1; color: "#00060C1C" } }
+    }
 
-    TopBar { id: top; current: "home"; Keys.onDownPressed: { list.currentIndex = 0; list.forceActiveFocus() } }   // ↓ the first row
+    TopBar { id: top; current: "home"; Keys.onDownPressed: page.intoBanner() }   // ↓ the banner, then the rows
+
+    // The banner: ←/→ flip through, OK opens, it turns by itself every 9 s while you're not in the rows.
+    FocusScope {
+        id: banner
+        objectName: "homeBanner"
+        x: Theme.edge; y: 120; width: 1920 - 2 * Theme.edge; height: 480
+        visible: !page.inRows && page.heroes.length > 0
+        Timer { interval: 9000; repeat: true; running: banner.visible && page.heroes.length > 1; onTriggered: page.heroAt = (page.heroAt + 1) % page.heroes.length }
+        Rectangle { anchors.fill: parent; radius: 18; color: "transparent"; border.width: banner.activeFocus ? 3 : 0; border.color: Theme.textHi; opacity: 0.5 }
+        Column {
+            x: 30; y: 40; width: 1100; spacing: 14
+            Text { text: !page.hero ? "" : page.hero.inLibrary ? "✓ ON YOUR SERVER" : page.hero.upcoming ? "⏳ COMING " + Qt.formatDate(new Date(page.hero.releaseDate), "d MMM yyyy").toUpperCase() : "🔥 HOT RIGHT NOW"; color: Theme.gold; font.pixelSize: 24; font.weight: Font.DemiBold; font.letterSpacing: 2 }
+            Text { text: page.hero ? (page.hero.title || "") : ""; color: Theme.textHi; font.pixelSize: 76; font.weight: Font.Bold; elide: Text.ElideRight; width: parent.width }
+            Text {
+                text: page.hero ? [page.hero.year || "", page.hero.type === "series" ? "Series" : "Movie", (page.hero.genres || []).slice(0, 3).join(" · "),
+                                   page.hero.rating ? "★ " + Number(page.hero.rating).toFixed(1) : ""].filter(function (x) { return x !== "" }).join("   ") : ""
+                color: Theme.gold; font.pixelSize: 28
+            }
+            RatingsRow { meta: page.ratingsFor }
+            Text { text: page.hero ? (page.hero.overview || "") : ""; color: Theme.textBody; font.pixelSize: 28; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; width: parent.width }
+            Text { text: banner.activeFocus ? "OK  More info     ◀ ▶  More titles" : ""; color: Theme.muted; font.pixelSize: 24 }
+        }
+        Row {      // which one of the banner's titles
+            anchors { left: parent.left; leftMargin: 30; bottom: parent.bottom; bottomMargin: 10 }
+            spacing: 10
+            Repeater { model: page.heroes.length
+                Rectangle { width: index === page.heroAt % Math.max(1, page.heroes.length) ? 36 : 12; height: 12; radius: 6
+                            color: index === page.heroAt % Math.max(1, page.heroes.length) ? Theme.textHi : Theme.navy600
+                            Behavior on width { NumberAnimation { duration: 200 } } } }
+        }
+        Keys.onPressed: (e) => {
+            var n = page.heroes.length
+            if (e.key === Qt.Key_Right && n) { page.heroAt = (page.heroAt + 1) % n; e.accepted = true }
+            else if (e.key === Qt.Key_Left && n) { page.heroAt = (page.heroAt + n - 1) % n; e.accepted = true }
+            else if (Theme.isOk(e.key) && page.hero) { app.openItem(page.hero); e.accepted = true }
+            else if (e.key === Qt.Key_Down) { list.currentIndex = 0; list.forceActiveFocus(); e.accepted = true }
+            else if (e.key === Qt.Key_Up) { top.focusIt(); e.accepted = true }
+        }
+    }
 
     Column {
         id: info
         x: Theme.edge; y: 140; width: 1100; spacing: 12
-        property var m: backdrop.cur
+        visible: page.inRows || page.heroes.length === 0
+        property var m: page.inRows || page.heroes.length === 0 ? backdrop.cur : page.hero
         Text { text: info.m ? (info.m.title || "") : ""; color: Theme.textHi; font.pixelSize: 56; font.weight: Font.Bold; elide: Text.ElideRight; width: parent.width }
         Text {
             text: info.m ? [info.m.year || "", (info.m.genres || []).slice(0, 3).join(" · "), info.m.rating ? "★ " + Number(info.m.rating).toFixed(1) : ""].filter(function (x) { return x !== "" }).join("   ") : ""
@@ -105,7 +167,8 @@ FocusScope {
         objectName: "homeRows"
         footer: Item { width: 1; height: 260 }     // room under the last row: it shows whole
         focus: true
-        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: 470; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: page.inRows || page.heroes.length === 0 ? 470 : 640; bottom: parent.bottom }
+        Behavior on anchors.topMargin { NumberAnimation { duration: 220 } }
         clip: true
         spacing: 16
         model: page.rows
@@ -123,6 +186,6 @@ FocusScope {
             progressOf: modelData.kind === "continue" ? function (it) { return it.progress } : null
             onActivated: (item) => page.activate(modelData, item)
         }
-        Keys.onUpPressed: (e) => { if (currentIndex <= 0) top.focusIt(); else currentIndex-- }
+        Keys.onUpPressed: (e) => { if (currentIndex <= 0) { if (page.heroes.length) banner.forceActiveFocus(); else top.focusIt() } else currentIndex-- }
     }
 }

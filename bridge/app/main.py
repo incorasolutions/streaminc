@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import re
 import os.path as _os_path
 import time
 from typing import Any
@@ -41,6 +42,7 @@ from . import profiles as profiles_mod
 from . import watch as watch_mod
 from . import appupdates
 from . import metastore
+from . import artfill
 from . import burn as burn_mod
 from .prowlarr import Prowlarr, ProwlarrError
 from .deluge import Deluge, DelugeError
@@ -48,7 +50,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0006.s0006.t0000.m0001.b0003.os0001"
+VERSION = "1.0-v0007.s0007.t0000.m0001.b0004.os0001"
 from contextlib import asynccontextmanager
 
 
@@ -491,6 +493,7 @@ async def library(request: Request):
         s = [x for x in s if x.get("rootFolder") and libs.is_kids_folder(x["rootFolder"])]
         mroots = [r for r in mroots if r.get("kids")]
         sroots = [r for r in sroots if r.get("kids")]
+    await artfill.fill(tmdb, m + s)  # no empty tiles: missing pictures/plot come from TMDB
     return {"movies": m, "series": s, "movieRoots": mroots, "seriesRoots": sroots}
 
 
@@ -513,12 +516,22 @@ async def search(q: str, request: Request):
     async def people():
         return await tmeta.search_people(tmdb, q) if tmdb.enabled else []
 
+    imdb = re.search(r"\btt\d{5,}\b", q)
+    if imdb and tmdb.enabled:  # an IMDb id or link: that exact title
+        try:
+            hit = await discovery.by_imdb(tmdb, radarr, sonarr, imdb.group(0))
+            out = {**hit, "people": []}
+            return _kids_only(out) if _is_kids(request) else out
+        except Exception:  # noqa: BLE001 — fall back to a normal search
+            pass
+
     m, s, p = await asyncio.gather(movies(), series(), people(), return_exceptions=True)
     out = {
         "movies": [] if isinstance(m, Exception) else m,
         "series": [] if isinstance(s, Exception) else s,
         "people": [] if isinstance(p, Exception) else p,
     }
+    await artfill.fill(tmdb, out["movies"] + out["series"])
     return _kids_only(out) if _is_kids(request) else out
 
 
@@ -725,6 +738,7 @@ async def movie_detail(tmdb_id: int):
     card["imdbRating"] = ((m.get("ratings") or {}).get("imdb") or {}).get("value")
     card["file"] = _file_info(m.get("movieFile"))
     card["status"] = await movie_status(tmdb_id) if m.get("id") else _none_status()
+    await artfill.fill(tmdb, [card])
     return card
 
 
@@ -982,6 +996,7 @@ async def series_detail(tvdb_id: int):
             card["tmdbId"] = await tmeta.tv_tmdb_id(tmdb, tvdb_id)
         except Exception:  # noqa: BLE001
             pass
+    await artfill.fill(tmdb, [card])
     card["seasons"] = []
     if not s.get("id"):
         card["seasons"] = [
