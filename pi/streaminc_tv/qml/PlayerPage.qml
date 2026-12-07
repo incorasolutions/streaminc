@@ -13,7 +13,29 @@ FocusScope {
 
     readonly property string preferredAudio: api.setting("audioLanguage") || (app.features.audioLanguage || "")
     // Settings → Subtitles: the language (e.g. ro) is shown by itself: the file's track, or one from the bridge.
-    readonly property string subLang: ((api.setting("subtitleLanguages") || "").split(",")[0] || "").trim()
+    readonly property string subLang: ((api.setting("subtitleLanguages") || "ro,en").split(",")[0] || "").trim()
+    // Subtitles from the bridge loaded in the player (track title -> the subtitle), and the one remembered for this
+    // title: whatever ends up selected (picked, automatic, or switched to in the player) is remembered on the bridge.
+    property var addedSubs: ({})
+    property string savedSubId: ""
+    function subTitle(s) { return (s.label || s.langName || "Subtitle") + " · " + (s.provider || "") }
+    function addSub(s) {
+        var m = addedSubs; m[subTitle(s)] = s; addedSubs = m
+        player.command(["sub-add", api.relay("/api/subtitles/file/" + encodeURIComponent(s.id)), "select", subTitle(s), s.lang])
+    }
+    function remember(s) {
+        if (!s || !s.id || s.id === savedSubId) return
+        savedSubId = s.id
+        app.send("PUT", "/api/subtitles/saved/" + target.kind + "/" + target.id,
+                 { id: s.id, lang: s.lang, langName: s.langName, provider: s.provider, label: s.label, offset: s.offset || 0, off: false }, function () {}, function () {})
+    }
+    property string seenTracks: ""
+    function followSelection() {
+        if (player.tracks === seenTracks) return
+        seenTracks = player.tracks
+        var subs = JSON.parse(player.tracks).filter(function (t) { return t.type === "sub" && t.selected && t.external })
+        if (subs.length && addedSubs[subs[0].title]) remember(addedSubs[subs[0].title])
+    }
     property bool autoSubsDone: true
     function streamPath() { return (target.burn ? "/stream/burn/" : "/stream/") + target.kind + "/" + target.id }   // Watch & burn: its own stream
 
@@ -25,9 +47,12 @@ FocusScope {
     }
     function launch(from, saved) {
         var subs = []
-        if (saved && !saved.off && saved.id)
+        addedSubs = ({}); savedSubId = ""
+        if (saved && !saved.off && saved.id) {
+            var m = {}; m[subTitle(saved)] = saved; addedSubs = m; savedSubId = saved.id
             subs.push([api.relay("/api/subtitles/file/" + encodeURIComponent(saved.id) + (saved.offset ? "?offset=" + saved.offset : "")),
-                       saved.label || saved.langName || "Subtitle", saved.lang || ""])
+                       subTitle(saved), saved.lang || ""])
+        }
         api.setSetting("playing", "1")
         // A subtitle you chose (or Off) for this title always wins over the automatic one.
         autoSubsDone = !subLang || !!(saved && (saved.off || saved.id))
@@ -54,8 +79,9 @@ FocusScope {
             for (var j = 0; j < list.length; j++) {
                 var s = list[j]
                 if (!s.limited && api.sameLanguage(s.lang, subLang) && player.running && page.target === t) {
-                    player.command(["sub-add", api.relay("/api/subtitles/file/" + encodeURIComponent(s.id)), "select", s.label || s.langName, s.lang])
-                    player.command(["show-text", "Subtitles: " + (s.langName || s.lang) + " · " + (s.label || s.provider), 3000])
+                    page.addSub(s)          // the first of the best service (the bridge's order), remembered
+                    page.remember(s)
+                    player.command(["show-text", "Subtitles: " + (s.langName || s.lang) + " · " + s.provider + " · " + (s.label || ""), 3000])
                     return
                 }
             }
@@ -73,7 +99,7 @@ FocusScope {
             found = (r && r.subtitles) || []
             if (!found.length && r && r.message) { player.command(["script-message-to", "streaminc", "streaminc-note", r.message]); return }
             var list = found.slice(0, 60).map(function (s) {
-                return { id: s.id, label: (s.langName || s.lang) + " · " + (s.label || "") + " · " + s.provider + (s.limited ? " (limit reached)" : "") }
+                return { id: s.id, label: s.provider + " · " + (s.langName || s.lang) + " · " + (s.label || "") + (s.limited ? " (limit reached)" : "") }
             })
             player.command(["script-message-to", "streaminc", "streaminc-results", JSON.stringify(list)])
         }, function (m) { player.command(["script-message-to", "streaminc", "streaminc-note", m]) })
@@ -82,14 +108,13 @@ FocusScope {
         var s = null
         for (var i = 0; i < found.length; i++) if (found[i].id === id) s = found[i]
         if (!s) return
-        player.command(["sub-add", api.relay("/api/subtitles/file/" + encodeURIComponent(s.id)), "select", s.label || s.langName, s.lang])
-        player.command(["script-message-to", "streaminc", "streaminc-note", "Subtitles: " + (s.langName || s.lang) + " · " + (s.label || s.provider)])
-        app.send("PUT", "/api/subtitles/saved/" + target.kind + "/" + target.id,
-                 { id: s.id, lang: s.lang, langName: s.langName, provider: s.provider, label: s.label, offset: 0, off: false }, function () {}, function () {})
+        addSub(s)
+        player.command(["script-message-to", "streaminc", "streaminc-note", "Subtitles: " + (s.langName || s.lang) + " · " + s.provider + " · " + (s.label || "")])
+        remember(s)
     }
     Connections {
         target: player
-        function onChanged() { if (!page.autoSubsDone) page.autoSubtitle() }
+        function onChanged() { if (!page.autoSubsDone) page.autoSubtitle(); page.followSelection() }
         function onAsked(what, arg) {
             if (what === "subtitles") page.findSubtitles()
             else if (what === "pick") page.pickSubtitle(arg)

@@ -24,6 +24,20 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0006 s.0006 (2026-12-07): subtitles grouped by service, Romanian first, the last one remembered
+
+`1.0-v0006.s0006.t0000.m0001.b0003.os0001` — the bridge and the TV box; the apps are unchanged (they get the new
+order from the bridge).
+
+- **Grouped by service** (bridge, every device): by language (yours first), then by service — Subs.ro, Titrari.ro,
+  RegieLive, Subtitrari-noi.ro, OpenSubtitles, then the others — best match to the file first inside each.
+- **TV box subtitles page**: a header per group ("Română · Subs.ro"), ✓ on the one in use (the list opens on it).
+  In the player's list the service comes first.
+- **Remembered**: the automatic subtitle (the first of the best service, no longer "the first in the list") is now
+  saved, and so is any bridge subtitle you switch to in the player — stop and come back to the same movie / episode
+  and the same subtitle is loaded.
+- **Romanian first by default** (TV box): Settings → Subtitles starts at "ro,en" (Romanian, then English).
+
 ## 1.0 · v.0005 s.0005 (2026-12-03): Watch & burn — ⚡ Fastest, slow indexers out, a downloaded burn shows as there
 
 `1.0-v0005.s0005.t0000.m0001.b0003.os0001` — the bridge (every app gets it from there) and the TV box; the apps are

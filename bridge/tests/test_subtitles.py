@@ -150,3 +150,28 @@ async def test_http_download_route_is_not_mistaken_for_search(monkeypatch, tmp_p
         # the search route still works for numeric ids (fails later on missing Radarr, not with 422)
         r = await c.get("/api/subtitles/movie/notanumber")
         assert r.status_code == 404
+
+
+async def test_grouped_by_service_romanian_sites_first(monkeypatch):
+    """Within a language the list is grouped by service (Subs.ro, Titrari.ro, RegieLive, Subtitrari-noi.ro,
+    OpenSubtitles, then the others), best match first inside each; "group" names the section."""
+    from app.providers.base import Found, Provider
+
+    class P(Provider):
+        def __init__(self, name, rows):
+            self.name, self.rows = name, rows
+        async def search(self, q):
+            return [Found(url=f"https://{self.name}/{lng}/{lab}", lang=lng, label=lab) for lng, lab in self.rows]
+
+    provs = [P("OpenSubtitles v3", [("ro", "Film.2020.WEB"), ("en", "Film.2020.WEB")]),
+             P("Zeta subs", [("ro", "Film.2020.1080p.WEB")]),
+             P("Titrari.ro", [("ro", "Film.2020.DVD"), ("ro", "Film.2020.1080p.WEB")]),
+             P("Subs.ro", [("ro", "Film.2020.BluRay")])]
+    monkeypatch.setattr(s, "all_providers", lambda http: provs)
+    monkeypatch.setattr(s, "_limited", {})          # no service over its daily limit here
+    s._list_cache.clear()
+    found = await s.search(s.Query(kind="movie", imdb_id="tt7", filename="Film.2020.1080p.WEB.mkv", languages=["ro", "en"]))
+    assert [(f["provider"], f["lang"]) for f in found] == [
+        ("Subs.ro", "ro"), ("Titrari.ro", "ro"), ("Titrari.ro", "ro"), ("OpenSubtitles v3", "ro"), ("Zeta subs", "ro"),
+        ("OpenSubtitles v3", "en")]
+    assert found[1]["label"] == "Film.2020.1080p.WEB" and found[0]["group"].endswith("· Subs.ro")   # best match first

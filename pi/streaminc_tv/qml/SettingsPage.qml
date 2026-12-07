@@ -6,7 +6,7 @@ FocusScope {
     readonly property var languages: ["", "ro", "ru", "en", "uk", "fr", "de", "es", "it", "hu"]
     readonly property var languageNames: ({ "": "The household's (from the bridge)", ro: "Romanian", ru: "Russian", en: "English", uk: "Ukrainian", fr: "French", de: "German", es: "Spanish", it: "Italian", hu: "Hungarian" })
     property string audio: api.setting("audioLanguage")
-    property string subs: api.setting("subtitleLanguages") || "en"
+    property string subs: api.setting("subtitleLanguages") || "ro,en"
     property bool confirmForget: false
     property var update: null
     property bool updating: false
@@ -31,7 +31,7 @@ FocusScope {
         }
         Btn {
             text: "Subtitles to look for: " + page.subs
-            onClicked: { var o = ["en", "ro", "ru", "en,ro", "en,ru"]; page.subs = o[(o.indexOf(page.subs) + 1) % o.length]; api.setSetting("subtitleLanguages", page.subs) }
+            onClicked: { var o = ["ro,en", "ro", "en", "en,ro", "ru", "en,ru"]; page.subs = o[(o.indexOf(page.subs) + 1) % o.length]; api.setSetting("subtitleLanguages", page.subs) }
         }
         Btn {
             visible: !!(page.update && page.update.available)

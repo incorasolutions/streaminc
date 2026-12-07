@@ -170,6 +170,7 @@ steps = [
     (0, lambda: (backend.setSetting("subtitleLanguages", "ro"), urllib.request.urlopen(urllib.request.Request(URL + "/api/subtitles/saved/movie/604", method="DELETE")),
                  key(Qt.Key_Return))),                                                       # Resume
     (5000, lambda: (check("romanian subtitle by itself", '"lang": "ro"' in player.property("tracks") and '"selected": true, "external": true' in player.property("tracks"), player.property("tracks")),
+                    check("the automatic subtitle is remembered", (state()["saved_sub"] or {}).get("id") == "rl:2", state()["saved_sub"]),
                     shot("11b-auto-romanian"), key(Qt.Key_Escape))),
     (1500, lambda: check("back again", page() == "DetailsPage", page())),
     (0, lambda: key(Qt.Key_Escape)),                                                         # Home

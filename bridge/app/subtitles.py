@@ -69,9 +69,19 @@ def _similarity(a: str, b: str) -> float:
     return len(ta & tb) / max(1, len(ta | tb))
 
 
+# Services in the order they're listed (and picked automatically) within a language: the Romanian sites first (Subs.ro
+# is the official, best-synced one), then OpenSubtitles, then any other (Stremio add-ons…).
+PREFERRED = ["subs.ro", "titrari.ro", "regielive", "subtitrari-noi.ro", "opensubtitles"]
+
+
+def provider_rank(name: str) -> int:
+    n = (name or "").lower()
+    return next((i for i, p in enumerate(PREFERRED) if p in n), len(PREFERRED))
+
+
 async def search(q: Query) -> list[dict]:
-    """Ask every subtitle service in parallel; return a merged list sorted by wanted language
-    and by how well the subtitle name matches the video file."""
+    """Ask every subtitle service in parallel; return a merged list: by wanted language, then grouped by service
+    (PREFERRED order), then by how well the subtitle name matches the video file. "group" names the section."""
     key = f"{q.kind}/{q.imdb_id}/{q.season}/{q.episode}/{q.filename}"
     hit = _list_cache.get(key)
     if hit and hit[0] > time.time():
@@ -104,8 +114,9 @@ async def search(q: Query) -> list[dict]:
         _list_cache[key] = (time.time() + 3600, items)
 
     order = {lng: i for i, lng in enumerate(q.languages)}
-    out = [{**it, "limited": is_limited(it["provider"])} for it in items]
-    return sorted(out, key=lambda s: (order.get(s["lang"], 99), s["limited"], -s["score"]))
+    out = [{**it, "limited": is_limited(it["provider"]), "group": f"{it['langName']} · {it['provider']}"} for it in items]
+    return sorted(out, key=lambda s: (order.get(s["lang"], 99), s["limited"], provider_rank(s["provider"]),
+                                      s["provider"].lower(), -s["score"]))
 
 
 def _cache_dir() -> str:
