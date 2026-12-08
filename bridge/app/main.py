@@ -8,6 +8,7 @@ Rules this service follows:
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import hmac
 import re
 import os.path as _os_path
@@ -44,6 +45,7 @@ from . import appupdates
 from . import metastore
 from . import artfill
 from . import activity as actlog
+from . import upcoming
 from . import burn as burn_mod
 from .prowlarr import Prowlarr, ProwlarrError
 from .deluge import Deluge, DelugeError
@@ -51,7 +53,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0013.os0007"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0014.os0007"
 from contextlib import asynccontextmanager
 
 
@@ -434,12 +436,14 @@ async def _recent_imports() -> dict[int, dict]:
         return _imports_cache["data"]
     out: dict[int, dict] = {}
     try:
-        hist = await asyncio.wait_for(sonarr.get("/history", page=1, pageSize=500, sortKey="date",
-                                                 sortDirection="descending", includeEpisode="true"), timeout=6)
+        hist = await asyncio.wait_for(sonarr.get("/history", page=1, pageSize=500, sortKey="date", sortDirection="descending",
+                                                 includeEpisode="true", includeSeries="true"), timeout=6)
         recent = time.time() - 14 * 86400
+        records = []
         for r in (hist or {}).get("records", []):
             if r.get("eventType") not in ("downloadFolderImported", 3) or r.get("seriesId") is None:
                 continue
+            records.append(r)
             at = _ts(r.get("date"))
             rec = out.setdefault(r["seriesId"], {"at": 0, "seasons": set()})
             rec["at"] = max(rec["at"], at)
@@ -448,8 +452,50 @@ async def _recent_imports() -> dict[int, dict]:
                 rec["seasons"].add(season)
     except Exception:  # noqa: BLE001 - the library must load anyway
         return _imports_cache["data"]
-    _imports_cache.update(at=time.time(), data=out)
+    _imports_cache.update(at=time.time(), data=out, records=records)
     return out
+
+
+_week_cache: dict[str, Any] = {"at": 0.0, "rows": []}
+
+
+async def _week_rows() -> list[dict]:
+    """Home's "Just arrived" (NEW) and "This week" rows from Sonarr's history and calendars; cached 5 minutes.
+    A slow or missing Sonarr / Radarr just leaves its part out."""
+    if time.time() - _week_cache["at"] < 300:
+        return _week_cache["rows"]
+    now = dt.datetime.now(dt.timezone.utc)
+    today = now.astimezone().date()
+    start, end = (today - dt.timedelta(days=1)).isoformat(), (today + dt.timedelta(days=upcoming.WEEK_DAYS + 1)).isoformat()
+
+    async def safe(coro, empty):
+        try:
+            return await asyncio.wait_for(coro, timeout=8)
+        except Exception:  # noqa: BLE001
+            return empty
+    if sonarr.enabled:
+        await _recent_imports()
+    records = _imports_cache.get("records") or []
+    eps, movies, mcal = await asyncio.gather(
+        safe(sonarr.get("/calendar", start=start, end=end, unmonitored="false", includeSeries="true"), []) if sonarr.enabled else _none([]),
+        safe(radarr.get("/movie"), []) if radarr.enabled else _none([]),
+        safe(radarr.get("/calendar", start=start, end=end, unmonitored="false"), []) if radarr.enabled else _none([]))
+    series = {r["seriesId"]: r["series"] for r in records if r.get("series")}
+    rows = []
+    arrived = upcoming.just_arrived(records, series, movies or [], series_card, movie_card, now)
+    if arrived:
+        rows.append({"key": "just_arrived", "title": "Just arrived", "subtitle": "New on your server in the last 3 days",
+                     "style": "wide", "items": arrived})
+    week = upcoming.this_week(eps or [], mcal or [], series_card, movie_card, today)
+    if week:
+        rows.append({"key": "this_week", "title": "This week", "subtitle": "Coming to your server in the next 7 days",
+                     "style": "wide", "items": week})
+    _week_cache.update(at=time.time(), rows=rows)
+    return rows
+
+
+async def _none(v):
+    return v
 
 
 def _new_badge(series: dict, imp: dict | None) -> str | None:
@@ -544,7 +590,10 @@ _home_cache: dict[str, tuple[float, dict]] = {}
 
 @app.get("/api/discover", dependencies=auth)
 async def discover(request: Request, refresh: bool = False):
-    data = _arrange_home(await _discover(refresh))
+    if refresh:
+        _week_cache["at"] = 0
+    home, week = await asyncio.gather(_discover(refresh), _week_rows())
+    data = _arrange_home({**home, "rows": week + home.get("rows", [])})
     if not _is_kids(request):
         return data
     kids = _kids_only(data)  # Kids accounts: family titles only, empty rows dropped

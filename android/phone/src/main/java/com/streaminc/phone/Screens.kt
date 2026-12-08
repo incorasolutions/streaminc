@@ -114,10 +114,18 @@ fun Poster(app: PhoneState, item: MediaItem, width: Int = 110, onClick: () -> Un
             AsyncImage(app.api.assetUrl(item.poster), item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (item.hasFile) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).width(8.dp).height(8.dp)
                 .clip(RoundedCornerShape(4.dp)).background(Accent))
+            // NEW (Just arrived), TODAY (This week), "New · Season 3" on your series
+            item.badge?.let {
+                Text(it, color = if (it == "NEW") Navy950 else Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.TopStart).padding(5.dp).clip(RoundedCornerShape(50))
+                        .background(if (it == "NEW") Accent else Navy950.copy(alpha = 0.8f)).padding(horizontal = 6.dp, vertical = 1.dp))
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(item.title ?: "", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(listOfNotNull(item.year?.toString(), item.rating?.let { "★ $it" }).joinToString("  "), color = Muted, fontSize = 11.sp)
+        Text(item.caption ?: listOfNotNull(item.year?.toString(), item.rating?.let { "★ $it" }).joinToString("  "), color = Muted, fontSize = 11.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

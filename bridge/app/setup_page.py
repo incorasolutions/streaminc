@@ -14,7 +14,7 @@ HTML = r"""<!doctype html>
 body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);
 background:radial-gradient(1200px 600px at 10% -10%,rgba(52,85,143,.45),transparent),linear-gradient(var(--bg),var(--bg2));
 min-height:100vh}
-main{max-width:860px;margin:0 auto;padding:32px 16px 40px}
+main{max-width:1120px;margin:0 auto;padding:32px 16px 40px}
 h1{font-weight:300;font-size:30px;margin:0}h1 b{color:var(--accent);font-weight:700}
 .lead{color:var(--muted);margin:6px 0 26px}
 section{background:rgba(19,35,75,.75);border:1px solid var(--line);border-radius:16px;padding:20px 22px;margin-bottom:18px}
@@ -46,6 +46,7 @@ button[disabled]{opacity:.35;cursor:default}
 .secret{position:relative}.secret button{position:absolute;right:6px;top:5px;padding:4px 10px;font-size:12px}
 table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
 td{padding:6px 8px;border-top:1px solid var(--line);vertical-align:top;word-break:break-all}
+td button,td select{white-space:nowrap;word-break:normal}
 .sticky{position:sticky;bottom:0;margin-top:28px;background:linear-gradient(transparent,var(--bg2) 35%);padding:26px 0 18px}
 .fix{background:rgba(242,200,121,.08);border:1px solid rgba(242,200,121,.35);border-radius:12px;padding:10px 16px;margin-top:12px;color:var(--text)}
 .fix ul{margin:6px 0 0;padding-left:20px}.fix li{margin:4px 0}
@@ -55,7 +56,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0013 os.0007</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0014 os.0007</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open

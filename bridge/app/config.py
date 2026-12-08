@@ -245,6 +245,8 @@ EDITABLE: dict[str, tuple[str, str]] = {
 # Home's Discover rows, in their default order: key -> what it is (rows that come several times, like the
 # streaming services, are moved and hidden together)
 HOME_ROWS: dict[str, str] = {
+    "just_arrived": "Just arrived (new on your server, marked NEW)",
+    "this_week": "This week (episodes and movies coming in the next 7 days)",
     "top10": "Top 10 today",
     "top10_series": "Top 10 series today",
     "cinemas": "In cinemas now",
@@ -269,7 +271,7 @@ HOME_ROWS: dict[str, str] = {
 
 
 def home_rows(value: str) -> list[tuple[str, bool]]:
-    """The rows in the chosen order, each (key, shown); rows not mentioned (new ones) follow, shown."""
+    """The rows in the chosen order, each (key, shown); rows not mentioned (new ones) are shown: at the end, or first when they come first by default."""
     out, seen = [], set()
     for t in (value or "").split(","):
         t = t.strip()
@@ -277,7 +279,12 @@ def home_rows(value: str) -> list[tuple[str, bool]]:
         if key in HOME_ROWS and key not in seen:
             seen.add(key)
             out.append((key, shown))
-    return out + [(k, True) for k in HOME_ROWS if k not in seen]
+    # rows not mentioned follow; those that come before every mentioned row by default (new rows added at the
+    # top in a later version, like Just arrived) go first instead
+    keys = list(HOME_ROWS)
+    first = min((keys.index(k) for k in seen), default=len(keys))
+    lead = [(k, True) for k in keys[:first] if k not in seen]
+    return lead + out + [(k, True) for k in keys[first:] if k not in seen]
 
 # Control numbers: name -> (default, lowest, highest, what it is)
 LIMITS: dict[str, tuple[int, int, int, str]] = {

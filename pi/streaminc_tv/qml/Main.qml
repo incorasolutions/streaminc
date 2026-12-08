@@ -22,6 +22,7 @@ Window {
         property var features: health.features || ({})
         property bool canDownload: features.requests === true && !(api && api.profileKids)
         property var watchDoc: ({ marks: {}, progress: {} })
+        property var arrivalsSeen: null      // Just arrived titles already announced (Home)
 
         // ------------------------------------------------------------ bridge calls (always in the background)
         function handle(reply, ok, err) {

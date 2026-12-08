@@ -24,6 +24,21 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0014 os.0007 (2026-12-08): Just arrived and This week on Home, NEW badges
+
+- **Just arrived** (first on Home): episodes and movies that came to your server in the last 3 days, one card per
+  series, marked **NEW**, e.g. *Severance · S02E04–E05 · Yesterday*. From Sonarr's history and Radarr's files.
+- **This week**: episodes airing and movies coming out (digital, on disc, in cinemas) in the next 7 days, soonest
+  first, e.g. *Andor · Today · S01E03* (marked **TODAY**). From Sonarr's and Radarr's calendars: nothing from the
+  internet.
+- **TV box**: when something new arrives while Home is open (checked every 10 minutes), a message says so:
+  *"✨ Severance S02E05 is ready to watch"*.
+- Badges and captions on every app's cards (TV, phone, tablet, Windows, Linux, TV box); your series also show
+  *New · Season 3* where they got new episodes.
+- **Control → Home rows**: both rows can be moved or hidden like the others. A saved order keeps them first;
+  other new rows still join at the end.
+- **Bridge page**: wider (1120 px), and table buttons such as **Revoke** no longer break over several lines.
+
 ## 1.0 · b.0013 os.0007 (2026-12-08): Pairing from outside in Control
 
 - **Control → Pairing**: who can pair a new device from outside your home.

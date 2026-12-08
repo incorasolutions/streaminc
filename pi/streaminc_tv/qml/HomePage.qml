@@ -16,7 +16,7 @@ FocusScope {
     property var disc: null
 
     // What's hot first (the bridge's daily discovery rows), your own server lower down.
-    readonly property var hotOrder: ["Top 10 today", "New episodes today", "In cinemas now", "New on streaming this week",
+    readonly property var hotOrder: ["Just arrived", "This week", "Top 10 today", "New episodes today", "In cinemas now", "New on streaming this week",
                                      "Top 10 series today", "Trending series this week", "New series", "Most anticipated movies", "Upcoming series", "Coming soon to cinemas"]
     readonly property var renames: ({ "Top 10 today": "Trending today", "Top 10 series today": "Trending series today" })
     function build() {
@@ -49,12 +49,22 @@ FocusScope {
         rows = out
         if (keep >= 0 && keep < out.length) list.currentIndex = keep
     }
+    // "Severance S02E05 is ready": once for each title that arrives while the box is on (not for what was there at start)
+    function announce(d) {
+        var row = ((d && d.rows) || []).filter(function (r) { return r.title === "Just arrived" })[0]
+        var keys = row ? row.items.map(function (i) { return (i.title || "") + "|" + (i.caption || "").split(" · ")[0] }) : []
+        if (app.arrivalsSeen === null) { app.arrivalsSeen = keys; return }
+        var fresh = row ? row.items.filter(function (i, n) { return app.arrivalsSeen.indexOf(keys[n]) < 0 }) : []
+        app.arrivalsSeen = app.arrivalsSeen.concat(keys.filter(function (k) { return app.arrivalsSeen.indexOf(k) < 0 }))
+        if (fresh.length === 1) app.toast("✨ " + fresh[0].title + (fresh[0].type === "series" ? " " + fresh[0].caption.split(" · ")[0] : "") + " is ready to watch")
+        else if (fresh.length > 1) app.toast("✨ " + fresh.length + " new titles are ready: see Just arrived")
+    }
     function load() {
         var pending = 3
         function one() { if (--pending === 0) loading = false; build() }
         app.refreshWatch(one)
         app.get("/api/library", function (d) { lib = d; one() }, function (m) { app.toast(m); one() })
-        app.get("/api/discover", function (d) { disc = d; one() }, function () { one() })
+        app.get("/api/discover", function (d) { disc = d; announce(d); one() }, function () { one() })
     }
     function activate(row, item) {
         if (row.kind === "continue") {
@@ -66,6 +76,9 @@ FocusScope {
         app.openItem(item)
     }
     Component.onCompleted: load()
+    // every 10 minutes while Home is open: fresh Just arrived / This week (and the "is ready" message)
+    Timer { interval: 600000; repeat: true; running: page.visible
+            onTriggered: app.get("/api/discover", function (d) { page.disc = d; page.announce(d); page.build() }, function () {}) }
     property bool opened: false
     // opened from the top bar (or at start): the top bar keeps the remote, ↓ goes into the rows;
     // back from a title: the rows, where you were

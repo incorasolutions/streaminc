@@ -15,8 +15,8 @@ android {
         applicationId = "com.streaminc.tablet"
         minSdk = 23
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.0-v0008.s0008.t0000.m0001.b0012.os0007"
+        versionCode = 19
+        versionName = "1.0-v0008.s0008.t0000.m0001.b0014.os0007"
     }
 
     buildTypes {

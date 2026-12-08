@@ -41,6 +41,14 @@ Item {
             height: 8; color: "#80000000"
             Rectangle { width: parent.width * Math.min(1, Math.max(0, card.progress)); height: parent.height; color: Theme.accent }
         }
+        Rectangle {        // NEW / TODAY (Just arrived, This week) or "New · Season 3" on your series
+            visible: !!(card.item && card.item.badge)
+            anchors { left: parent.left; top: parent.top; margins: 10 }
+            width: Math.min(badgeText.implicitWidth + 20, frame.width - 20); height: 32; radius: 16
+            color: card.item && card.item.badge === "NEW" ? Theme.accent : "#d9081226"
+            Text { id: badgeText; anchors.centerIn: parent; width: Math.min(implicitWidth, frame.width - 40); elide: Text.ElideRight; text: card.item ? (card.item.badge || "") : ""
+                   color: card.item && card.item.badge === "NEW" ? Theme.navy900 : Theme.gold; font.pixelSize: 18; font.weight: Font.Bold; font.letterSpacing: 1 }
+        }
         Rectangle {
             visible: !!(card.item && card.item.hasFile)
             anchors { right: parent.right; top: parent.top; margins: 10 }
@@ -57,7 +65,7 @@ Item {
     }
     Text {
         anchors { top: nameLine.bottom; topMargin: 4; left: parent.left; right: parent.right }
-        text: card.caption !== "" ? card.caption : (card.item && card.item.year ? String(card.item.year) : "")
+        text: card.caption !== "" ? card.caption : card.item && card.item.caption ? card.item.caption : (card.item && card.item.year ? String(card.item.year) : "")
         color: Theme.muted
         font.pixelSize: 20; elide: Text.ElideRight
     }
