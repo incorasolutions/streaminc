@@ -238,3 +238,36 @@ def test_protection_follows_the_bridges_control(tmp_path):
     (data / "os-updates.conf").write_text("protect=on; reboot\n")       # anything odd: keep
     run(root, "update", "--scheduled")
     assert json.loads((data / "os-protect.json").read_text())["wanted"] == "keep"
+
+
+def test_screen_follows_the_bridges_control(tmp_path):
+    import json
+    root = pretend_pi(tmp_path)
+    data = root / "var/lib/streaminc"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "os-update-day").write_text("2999-01-01")
+    cmd = root / "boot/firmware/cmdline.txt"
+    run(root, "setup")
+    proc = tmp_path / "proc-cmdline"
+    proc.write_text(cmd.read_text())                                  # this start used 1080p
+
+    def sched():
+        return subprocess.run(["bash", TOOL, "update", "--scheduled"], env={**os.environ, "STREAMINCOS_ROOT": str(root),
+                              "STREAMINCOS_DRY": "1", "STREAMINCOS_ROOTDEV": "/dev/mmcblk0p2",
+                              "STREAMINCOS_PROC_CMDLINE": str(proc)}, capture_output=True, text=True, check=True).stdout
+    (data / "os-updates.conf").write_text("mode=off\nscreen=keep\n")
+    sched()
+    st = json.loads((data / "os-screen.json").read_text())
+    assert (st["now"], st["next"]) == ("1080p", "1080p")
+    (data / "os-updates.conf").write_text("mode=off\nscreen=2160p\nprotect_restart=next\n")
+    out = sched()
+    line = cmd.read_text()
+    assert line.count("\n") == 1 and "video=HDMI-A-1:3840x2160@60 video=HDMI-A-2:3840x2160@60" in line
+    assert "1920x1080" not in line and "quiet" in line and "reboot" not in out
+    st = json.loads((data / "os-screen.json").read_text())
+    assert (st["now"], st["next"]) == ("1080p", "2160p")
+    (data / "os-updates.conf").write_text("mode=off\nscreen=auto\nprotect_restart=now\n")
+    out = sched()
+    assert "video=" not in cmd.read_text() and "RUN: systemctl reboot" in out and "screen auto" in out
+    run(root, "setup")                                               # setup again: the bridge's choice stays
+    assert "video=" not in cmd.read_text()

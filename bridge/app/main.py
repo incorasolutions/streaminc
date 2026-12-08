@@ -51,7 +51,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0009.os0005"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0010.os0006"
 from contextlib import asynccontextmanager
 
 
@@ -3017,7 +3017,7 @@ async def certificate_ca():
 # --------------------------------------------------------------------------- Control + activity log
 
 CONTROL = ("home_rows", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
-           "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_retry_seconds", "box_cache_gb", "box_details_days")
+           "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days")
 
 
 @app.get("/api/home/rows/default", dependencies=owner)
@@ -3030,6 +3030,7 @@ async def box_control():
     """What the TV boxes do by themselves (set in the setup page → Control); boxes fetch it when they connect."""
     return {"osUpdates": settings.box_os_updates, "osUpdateTime": settings.box_os_update_time,
             "protect": settings.box_protect, "protectRestart": settings.box_protect_restart,
+            "screen": settings.box_screen,
             "retrySeconds": settings.box_retry_seconds, "cacheGb": settings.box_cache_gb,
             "detailsDays": settings.box_details_days}
 

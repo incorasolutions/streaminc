@@ -135,6 +135,7 @@ class Settings:
     box_os_updates: str = field(default_factory=lambda: _env("BOX_OS_UPDATES", "restart"))
     box_os_update_time: str = field(default_factory=lambda: _env("BOX_OS_UPDATE_TIME", "04:00"))
     box_protect: str = field(default_factory=lambda: _env("BOX_PROTECT", "keep"))
+    box_screen: str = field(default_factory=lambda: _env("BOX_SCREEN", "keep"))
     box_protect_restart: str = field(default_factory=lambda: _env("BOX_PROTECT_RESTART", "next"))
     box_retry_seconds: int = field(default_factory=lambda: int(_env("BOX_RETRY_SECONDS", "15")))
     box_cache_gb: int = field(default_factory=lambda: int(_env("BOX_CACHE_GB", "3")))
@@ -220,6 +221,7 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "box_os_update_time": ("BOX_OS_UPDATE_TIME", "time"),
     "box_protect": ("BOX_PROTECT", "choice"),
     "box_protect_restart": ("BOX_PROTECT_RESTART", "choice"),
+    "box_screen": ("BOX_SCREEN", "choice"),
     "box_retry_seconds": ("BOX_RETRY_SECONDS", "num"),
     "box_cache_gb": ("BOX_CACHE_GB", "num"),
     "box_details_days": ("BOX_DETAILS_DAYS", "num"),
@@ -273,7 +275,8 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
     "box_details_days": (3, 1, 60, "TV box: keep details (days)"),
 }
 CHOICES: dict[str, tuple[str, ...]] = {"box_os_updates": ("restart", "install", "off"),
-                                      "box_protect": ("keep", "on", "off"), "box_protect_restart": ("next", "now")}
+                                      "box_protect": ("keep", "on", "off"), "box_protect_restart": ("next", "now"),
+                                      "box_screen": ("keep", "auto", "720p", "1080p", "2160p")}
 
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/config/settings.json")
 

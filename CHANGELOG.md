@@ -24,6 +24,24 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0010 os.0006 (2026-12-08): TV picture resolution in Control
+
+`1.0-v0008.s0008.t0000.m0001.b0010.os0006` — the bridge and the TV box (streamincOS); the apps are unchanged.
+
+- **Control → TV picture**, for the TV boxes:
+  - **Leave each box as it is** (the default; 1080p from the install).
+  - **1080p**: smooth on 4K TVs too, the TV upscales.
+  - **4K (2160p, 60 Hz)**: a Pi 4 or 5 and a 4K TV.
+  - **720p**.
+  - **The TV's own resolution**: no fixed mode.
+- It takes effect the same way as the protected system: at the box's next restart, or right away (the box
+  restarts by itself only when it is needed). That setting is now called "A protection or screen change takes
+  effect".
+- The box changes `video=` in `/boot/firmware/cmdline.txt` (still one line, backed up once) within 15 minutes.
+  Installing the package or running `streamincos setup` again no longer puts 1080p back over the bridge's choice.
+- The activity log shows each box's picture, e.g. "TV picture: 1080p now, 2160p from the next restart", under the
+  new "screen" filter.
+
 ## 1.0 · b.0009 os.0005 (2026-12-08): Protected system in Control
 
 `1.0-v0008.s0008.t0000.m0001.b0009.os0005` — the bridge and the TV box (streamincOS); the apps are unchanged.

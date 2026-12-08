@@ -121,8 +121,10 @@ CONF
   config_set disable_splash 1
   config_set disable_overscan 1
   video_memory
-  cmdline_add "video=HDMI-A-1:1920x1080@60"
-  cmdline_add "video=HDMI-A-2:1920x1080@60"
+  if [ "$(control_value screen 'keep|auto|720p|1080p|2160p' keep)" = keep ]; then   # else: the bridge's Control
+    cmdline_add "video=HDMI-A-1:1920x1080@60"
+    cmdline_add "video=HDMI-A-2:1920x1080@60"
+  fi
   cmdline_add "quiet"
   cmdline_add "loglevel=3"
   cmdline_add "logo.nologo"
@@ -313,10 +315,11 @@ control_value() {  # control_value <key> <allowed pattern> <default>: one line o
 
 PROTECT_STATUS="$DATA/os-protect.json"   # protection now / from the next start, for the bridge's activity log
 
+RESTART_FOR=""   # what the bridge's Control changed that needs a restart (protect_control, screen_control)
+
 protect_control() {  # the bridge's Control: protected system on / off / keep (as set on this box), checked every 15 min
-  local want when next now msg="" changed=""
+  local want next now msg="" changed=""
   want=$(control_value protect 'on|off|keep' keep)
-  when=$(control_value protect_restart 'now|next' next)
   next=off; grep -q "overlayroot=tmpfs" "$BOOT/cmdline.txt" 2>/dev/null && next=on
   if [ "$want" != keep ] && [ "$want" != "$next" ]; then
     if msg=$( (protect "$want") 2>&1 ); then
@@ -331,8 +334,52 @@ protect_control() {  # the bridge's Control: protected system on / off / keep (a
     "$now" "$next" "$want" "$msg" "$(date +%s)" > "$PROTECT_STATUS.tmp"
   chmod 644 "$PROTECT_STATUS.tmp"
   mv -f "$PROTECT_STATUS.tmp" "$PROTECT_STATUS"
-  if [ -n "$changed" ] && [ "$when" = now ] && [ "$now" != "$next" ]; then
-    echo "Protected system $next: restarting now (bridge → Control)."
+  [ -n "$changed" ] && [ "$now" != "$next" ] && RESTART_FOR="${RESTART_FOR:+$RESTART_FOR, }protected system $next"
+  return 0
+}
+
+SCREEN_STATUS="$DATA/os-screen.json"
+PROC_CMDLINE="${STREAMINCOS_PROC_CMDLINE:-/proc/cmdline}"   # what this start used (tests: a pretend file)
+
+screen_mode() {  # screen_mode <cmdline file>: auto | 720p | 1080p | 2160p | other (the first HDMI's video=)
+  local v
+  v=$(grep -o 'video=HDMI-A-1:[^ ]*' "$1" 2>/dev/null | head -1 | cut -d: -f2)
+  case "$v" in
+    "") echo auto ;;
+    1280x720@60) echo 720p ;;
+    1920x1080@60) echo 1080p ;;
+    3840x2160@60) echo 2160p ;;
+    *) echo "other ($v)" ;;
+  esac
+}
+
+screen_control() {  # the bridge's Control: the TV picture's resolution (keep = as set on this box)
+  local want next now f="$BOOT/cmdline.txt" mode="" msg="" changed=""
+  want=$(control_value screen 'keep|auto|720p|1080p|2160p' keep)
+  next=$(screen_mode "$f")
+  if [ "$want" != keep ] && [ "$want" != "$next" ] && [ -f "$f" ]; then
+    case "$want" in 720p) mode=1280x720@60 ;; 1080p) mode=1920x1080@60 ;; 2160p) mode=3840x2160@60 ;; esac
+    backup "$f"
+    sed -i -E '1 s/ ?video=HDMI-A-[0-9]+:[^ ]*//g' "$f"
+    [ -n "$mode" ] && sed -i "1 s|\$| video=HDMI-A-1:$mode video=HDMI-A-2:$mode|" "$f"
+    changed=1; next="$want"; msg="set to $want by the bridge's Control"
+  fi
+  now=$(screen_mode "$PROC_CMDLINE")
+  mkdir -p "$DATA"
+  printf '{"now": "%s", "next": "%s", "wanted": "%s", "message": "%s", "at": %s}\n' \
+    "$now" "$next" "$want" "$msg" "$(date +%s)" > "$SCREEN_STATUS.tmp"
+  chmod 644 "$SCREEN_STATUS.tmp"
+  mv -f "$SCREEN_STATUS.tmp" "$SCREEN_STATUS"
+  [ -n "$changed" ] && [ "$now" != "$next" ] && RESTART_FOR="${RESTART_FOR:+$RESTART_FOR, }screen $next"
+  return 0
+}
+
+system_control() {  # protection + screen, then a restart only when asked ("right away") and needed
+  RESTART_FOR=""
+  protect_control
+  screen_control
+  if [ -n "$RESTART_FOR" ] && [ "$(control_value protect_restart 'now|next' next)" = now ]; then
+    echo "Restarting now for: $RESTART_FOR (bridge → Control)."
     run systemctl reboot
     return 1
   fi
@@ -341,7 +388,7 @@ protect_control() {  # the bridge's Control: protected system on / off / keep (a
 
 scheduled() {  # streamincos-update.timer, every 15 minutes: once a day, at the bridge's chosen time (Control)
   local mode at today now_m at_m late
-  protect_control || return 0
+  system_control || return 0
   mode=$(control_value mode 'restart|install|off' restart)
   at=$(control_value time '([01][0-9]|2[0-3]):[0-5][0-9]' 04:00)
   [ "$mode" = off ] && { echo "Scheduled updates are off (bridge → Control)."; return 0; }

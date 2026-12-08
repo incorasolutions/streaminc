@@ -152,6 +152,8 @@ turn it on. A USB or Bluetooth remote/keyboard works as well.
   Back to the text login: `sudo systemctl disable --now streaminc-tv`.
 - On a Raspberry Pi the install sets the screen to 1080p (like LibreELEC; smooth on 4K TVs, the TV upscales):
   `video=HDMI-A-1:1920x1080@60` is added once to `/boot/firmware/cmdline.txt` (backup next to it); reboot once.
+  The bridge's **Control → TV picture** changes it on every box: 1080p, 4K (2160p), 720p or the TV's own
+  resolution (from the next restart, or right away).
 
 ## For developers
 

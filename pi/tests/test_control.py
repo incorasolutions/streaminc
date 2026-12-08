@@ -36,7 +36,7 @@ def test_control_applied_and_reported(tmp_path, monkeypatch):
     be._watching = True                       # no 30-minute loop in a test
     be._fails, be._fail_since, be._last_error = 3, 1.0, "ConnectError"
     be._after_connect(3, 1.0, "ConnectError")
-    assert (tmp_path / "os-updates.conf").read_text() == "mode=install\ntime=02:15\nprotect=keep\nprotect_restart=next\n"
+    assert (tmp_path / "os-updates.conf").read_text() == "mode=install\ntime=02:15\nprotect=keep\nprotect_restart=next\nscreen=keep\n"
     assert be.retrySeconds == 40 and cache_mod.IMG_LIMIT == 7 * 1024 ** 3 and cache_mod.META_MAX_AGE == 5 * 86400
     kinds = [p["kind"] for p in b.posted]
     assert kinds == ["connection", "updates"]
@@ -47,7 +47,7 @@ def test_control_applied_and_reported(tmp_path, monkeypatch):
     # a bad value from the bridge never reaches the system file
     b.control = {"osUpdates": "restart; reboot", "osUpdateTime": "4am"}
     be._after_connect(0, 0, "")
-    assert (tmp_path / "os-updates.conf").read_text() == "mode=install\ntime=02:15\nprotect=keep\nprotect_restart=next\n"
+    assert (tmp_path / "os-updates.conf").read_text() == "mode=install\ntime=02:15\nprotect=keep\nprotect_restart=next\nscreen=keep\n"
     assert be.retrySeconds == 15 and json.loads(json.dumps(store.get("control"))) == b.control
 
 
@@ -68,3 +68,7 @@ def test_protection_state_reported_once(tmp_path):
                                                           "message": "streaminc's settings are not on their own data partition", "at": 9}))
     be._protect_report()
     assert b.posted[-1]["level"] == "warning"
+    (tmp_path / "os-screen.json").write_text(json.dumps({"now": "1080p", "next": "2160p", "wanted": "2160p",
+                                                         "message": "set to 2160p by the bridge's Control", "at": 9}))
+    be._protect_report()
+    assert b.posted[-1]["kind"] == "screen" and b.posted[-1]["text"].startswith("TV picture: 1080p now, 2160p from the next restart")

@@ -14,7 +14,9 @@ if [ "$1" = "configure" ]; then
   # Raspberry Pi: the screen runs at 1080p, like LibreELEC (on a 4K TV the Pi would otherwise draw every video
   # frame at 4K and stutter; the TV upscales by itself). Once, with a backup; a video= the owner set is kept.
   CMDLINE=/boot/firmware/cmdline.txt
-  if [ -f "$CMDLINE" ] && grep -q "Raspberry Pi" /proc/device-tree/model 2>/dev/null && ! grep -q "video=HDMI-A-" "$CMDLINE"; then
+  # (not when the bridge's Control chose the screen: e.g. "the TV's own resolution" has no video= on purpose)
+  if [ -f "$CMDLINE" ] && grep -q "Raspberry Pi" /proc/device-tree/model 2>/dev/null && ! grep -q "video=HDMI-A-" "$CMDLINE" \
+     && ! grep -qE '^screen=(auto|720p|1080p|2160p)$' /var/lib/streaminc/os-updates.conf 2>/dev/null; then
     cp -n "$CMDLINE" "$CMDLINE.before-streaminc" 2>/dev/null || true
     sed -i '1 s/$/ video=HDMI-A-1:1920x1080@60 video=HDMI-A-2:1920x1080@60/' "$CMDLINE"
     echo "streaminc: the TV picture will run at 1080p after the next reboot (backup: $CMDLINE.before-streaminc)."

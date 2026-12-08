@@ -231,8 +231,9 @@ class Backend(QObject):
         at = c.get("osUpdateTime") if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(c.get("osUpdateTime", ""))) else None
         protect = c.get("protect") if c.get("protect") in ("keep", "on", "off") else "keep"
         when = c.get("protectRestart") if c.get("protectRestart") in ("next", "now") else "next"
+        screen = c.get("screen") if c.get("screen") in ("keep", "auto", "720p", "1080p", "2160p") else "keep"
         if save and mode and at:
-            text = f"mode={mode}\ntime={at}\nprotect={protect}\nprotect_restart={when}\n"
+            text = f"mode={mode}\ntime={at}\nprotect={protect}\nprotect_restart={when}\nscreen={screen}\n"
             p = os.path.join(os.path.dirname(self.bridge.store.path), "os-updates.conf")
             try:
                 with open(p, encoding="utf-8") as f:
@@ -271,23 +272,24 @@ class Backend(QObject):
             self.bridge.store.set(osReportedAt=at)
 
     def _protect_report(self) -> None:
-        """The protected system's state (written by streamincos every 15 minutes), when it changed."""
-        p = os.path.join(os.path.dirname(self.bridge.store.path), "os-protect.json")
-        try:
-            with open(p, encoding="utf-8") as f:
-                st = json.load(f)
-        except (OSError, ValueError):
-            return
-        key = f"{st.get('now')}/{st.get('next')}/{st.get('message', '')}"
-        if key == self.bridge.store.get("protectReported"):
-            return
-        now, nxt, msg = st.get("now"), st.get("next"), st.get("message") or ""
-        text = f"Protected system: {now}" + ("" if nxt == now else f" now, {nxt} from the next restart")
-        if msg:
-            text += f" ({msg})"
-        failed = st.get("wanted") not in ("keep", None, nxt)
-        self._report("protection", text, "warning" if failed else "info")
-        self.bridge.store.set(protectReported=key)
+        """The protected system's and the screen's state (written by streamincos every 15 minutes), when it changed."""
+        for name, kind, label in (("os-protect.json", "protection", "Protected system"), ("os-screen.json", "screen", "TV picture")):
+            p = os.path.join(os.path.dirname(self.bridge.store.path), name)
+            try:
+                with open(p, encoding="utf-8") as f:
+                    st = json.load(f)
+            except (OSError, ValueError):
+                continue
+            key = f"{st.get('now')}/{st.get('next')}/{st.get('message', '')}"
+            if key == self.bridge.store.get(f"{kind}Reported"):
+                continue
+            now, nxt, msg = st.get("now"), st.get("next"), st.get("message") or ""
+            text = f"{label}: {now}" + ("" if nxt == now else f" now, {nxt} from the next restart")
+            if msg:
+                text += f" ({msg})"
+            failed = st.get("wanted") not in ("keep", None, nxt)
+            self._report(kind, text, "warning" if failed else "info")
+            self.bridge.store.set(**{f"{kind}Reported": key})
 
     def _after_connect(self, fails: int, since: float, err: str) -> None:
         try:
