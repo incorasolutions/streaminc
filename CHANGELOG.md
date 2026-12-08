@@ -24,6 +24,21 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0008 os.0004 (2026-12-08): Home rows in Control
+
+`1.0-v0008.s0008.t0000.m0001.b0008.os0004` — the bridge only; the apps and the TV box are unchanged (they show the new order by themselves).
+
+- **Control → Home rows**: the Discover rows on Home, for every app and everyone.
+  - Put them in any order (↑ ↓) and show or hide each one (the checkbox).
+  - **Back to the default order** resets the list.
+  - Rows that come several times move and hide together: the 3 streaming services, the 3 movie genres, the 2
+    series genres, the 2 "Because you watched".
+  - Your own rows (Continue watching, Recently added, your library) always come first, in each app.
+- Shows at once after Save settings (applied on every request; nothing is rebuilt). Rows added in later
+  versions appear in their usual place until you move them.
+- The change is in the activity log. Setting: `home_rows` (`HOME_ROWS`), e.g. `gems,providers,-top10`
+  (`-` = hidden).
+
 ## 1.0 · b.0007 os.0004 (2026-12-08): Control and the activity log
 
 `1.0-v0008.s0008.t0000.m0001.b0007.os0004` — the bridge and the TV box (streamincOS); the apps are unchanged.

@@ -53,3 +53,36 @@ def test_control_endpoints_and_box_reports(client):
     saved = next(e for e in items if e["kind"] == "settings")
     assert "box_os_updates = off" in saved["text"] and "cert_years = 5" in saved["text"]
     assert client.post("/api/config", json={"box_os_update_time": "later"}).status_code == 400
+
+
+def test_home_rows_order_and_hidden():
+    s = cfg.Settings()
+    cfg.apply(s, {"home_rows": "radarr, -top10,gems"})
+    assert s.home_rows.startswith("radarr,-top10,gems,top10_series,") and s.home_rows.count(",") == len(cfg.HOME_ROWS) - 1
+    cfg.apply(s, {"home_rows": ",".join(cfg.HOME_ROWS)})
+    assert s.home_rows == ""                                    # the default is stored as empty
+    with pytest.raises(ValueError):
+        cfg.apply(s, {"home_rows": "top10,bogus"})
+
+
+def test_home_rows_applied_per_request(monkeypatch):
+    data = {"hero": [], "date": "x", "rows": [
+        {"key": "top10", "title": "Top 10 today", "items": [1]},
+        {"key": "providers", "title": "Popular on A", "items": [1]},
+        {"key": "providers", "title": "Popular on B", "items": [1]},
+        {"key": "gems", "title": "Hidden gems", "items": [1]},
+        {"key": "radarr", "title": "Radarr recommends", "items": [1]}]}
+    monkeypatch.setattr(main.settings, "home_rows", "")
+    assert [r["title"] for r in main._arrange_home(data)["rows"]] == ["Top 10 today", "Popular on A", "Popular on B",
+                                                                    "Hidden gems", "Radarr recommends"]
+    monkeypatch.setattr(main.settings, "home_rows", "gems,providers,-top10")
+    out = main._arrange_home(data)["rows"]
+    assert [r["title"] for r in out] == ["Hidden gems", "Popular on A", "Popular on B", "Radarr recommends"]
+    assert "key" not in out[0] and data["rows"][0]["key"] == "top10"      # the cached copy is untouched
+
+
+def test_every_home_row_has_a_known_key():
+    import re
+    src = open(main.discovery.__file__).read()
+    keys = re.findall(r'@row\("(\w+)"', src)
+    assert keys and set(keys) == set(cfg.HOME_ROWS) and len(keys) == len(cfg.HOME_ROWS)

@@ -137,6 +137,8 @@ class Settings:
     box_retry_seconds: int = field(default_factory=lambda: int(_env("BOX_RETRY_SECONDS", "15")))
     box_cache_gb: int = field(default_factory=lambda: int(_env("BOX_CACHE_GB", "3")))
     box_details_days: int = field(default_factory=lambda: int(_env("BOX_DETAILS_DAYS", "3")))
+    # Home's Discover rows: their order, "-key" = hidden (empty: the default order, all shown)
+    home_rows: str = field(default_factory=lambda: _env("HOME_ROWS", ""))
 
     # How long a stream request waits for missing pieces before giving up.
     stream_wait_seconds: int = field(
@@ -217,7 +219,45 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "box_retry_seconds": ("BOX_RETRY_SECONDS", "num"),
     "box_cache_gb": ("BOX_CACHE_GB", "num"),
     "box_details_days": ("BOX_DETAILS_DAYS", "num"),
+    "home_rows": ("HOME_ROWS", "rows"),
 }
+
+# Home's Discover rows, in their default order: key -> what it is (rows that come several times, like the
+# streaming services, are moved and hidden together)
+HOME_ROWS: dict[str, str] = {
+    "top10": "Top 10 today",
+    "top10_series": "Top 10 series today",
+    "cinemas": "In cinemas now",
+    "providers": "Popular on … (3 streaming services, a different 3 every day)",
+    "because": "Because you watched … (2 titles from your library)",
+    "trending_series": "Trending series this week",
+    "movie_genres": "Genre movies (3 genres, a different 3 every day)",
+    "popular_movies": "Popular movies",
+    "popular_series": "Popular series",
+    "series_genres": "Genre series (2 genres, a different 2 every day)",
+    "decade": "Best of the …s",
+    "new_streaming": "New on streaming this week",
+    "new_series": "New series",
+    "coming_soon": "Coming soon to cinemas",
+    "anticipated": "Most anticipated movies",
+    "upcoming_series": "Upcoming series",
+    "gems": "Hidden gems",
+    "airing_today": "New episodes today",
+    "classics": "Binge-worthy classics",
+    "radarr": "Radarr recommends",
+}
+
+
+def home_rows(value: str) -> list[tuple[str, bool]]:
+    """The rows in the chosen order, each (key, shown); rows not mentioned (new ones) follow, shown."""
+    out, seen = [], set()
+    for t in (value or "").split(","):
+        t = t.strip()
+        key, shown = (t[1:], False) if t.startswith("-") else (t, True)
+        if key in HOME_ROWS and key not in seen:
+            seen.add(key)
+            out.append((key, shown))
+    return out + [(k, True) for k in HOME_ROWS if k not in seen]
 
 # Control numbers: name -> (default, lowest, highest, what it is)
 LIMITS: dict[str, tuple[int, int, int, str]] = {
@@ -282,6 +322,13 @@ def apply(s: "Settings", values: dict) -> None:
                 if not (h.isdigit() and m.isdigit() and int(h) < 24 and int(m) < 60 and len(m) == 2):
                     raise ValueError(f"{name.replace('_', ' ')}: a time like 04:00" + (" or off" if kind == "time_or_off" else ""))
                 v = f"{int(h):02d}:{m}"
+        elif kind == "rows":
+            bad = [t for t in v.split(",") if t.strip() and t.strip().lstrip("-") not in HOME_ROWS]
+            if bad:
+                raise ValueError(f"Home rows: unknown {', '.join(bad)}")
+            v = ",".join(("" if shown else "-") + k for k, shown in home_rows(v))
+            if v == ",".join(HOME_ROWS):
+                v = ""                                   # the default: new rows keep appearing in their place
         elif kind == "onoff":
             v = "off" if v.lower() in ("off", "false", "0", "no") else "on"
         elif kind == "choice":

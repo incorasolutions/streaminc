@@ -209,11 +209,12 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
     Row = Callable[[], Awaitable[dict | None]]
     rows: list[Row] = []
 
-    def row(title: str, subtitle: str, style: str = "poster"):
+    def row(key: str, title: str, subtitle: str, style: str = "poster"):
+        """key: which Home row it is (setup page → Control → Home rows: order, shown or hidden)."""
         def deco(fn):
             async def run():
                 items = await fn()
-                return {"title": title, "subtitle": subtitle, "style": style, "items": items} if items else None
+                return {"key": key, "title": title, "subtitle": subtitle, "style": style, "items": items} if items else None
             rows.append(run)
             return fn
         return deco
@@ -221,26 +222,26 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
     hero_pool: list[dict] = []
 
     if tmdb.enabled:
-        @row("Top 10 today", "What everyone is watching right now", "top10")
+        @row("top10", "Top 10 today", "What everyone is watching right now", "top10")
         async def _():
             data = await tmdb.get("/trending/all/day", ttl=3 * 3600)
             items = cards(data["results"], "movie", 10)
             hero_pool.extend(c for c in items if c["fanart"])
             return items
 
-        @row("Top 10 series today", "The most watched shows right now", "top10")
+        @row("top10_series", "Top 10 series today", "The most watched shows right now", "top10")
         async def _():
             data = await tmdb.get("/trending/tv/day", ttl=3 * 3600)
             return cards(data["results"], "tv", 10)
 
-        @row("In cinemas now", f"Playing in theatres ({region})")
+        @row("cinemas", "In cinemas now", f"Playing in theatres ({region})")
         async def _():
             data = await tmdb.get("/movie/now_playing", region=region)
             return cards(data["results"], "movie")
 
         # Three streaming services per day, rotating.
         for pid, pname in _seed("providers").sample(PROVIDERS, 3):
-            @row(f"Popular on {pname}", f"Hits on {pname} this week, ready to grab here", "wide")
+            @row("providers", f"Popular on {pname}", f"Hits on {pname} this week, ready to grab here", "wide")
             async def _(pid=pid):
                 common = dict(watch_region=region, with_watch_providers=pid, sort_by="popularity.desc")
                 mv, tv = await asyncio.gather(
@@ -251,12 +252,12 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
         # "Because you watched…" from your own library (two titles per day).
         picks = library.recent[:15]
         for kind, tmdb_id, title in _seed("because").sample(picks, min(2, len(picks))):
-            @row(f"Because you watched {title}", "More like something you enjoyed")
+            @row("because", f"Because you watched {title}", "More like something you enjoyed")
             async def _(kind=kind, tmdb_id=tmdb_id):
                 data = await tmdb.get(f"/{kind}/{tmdb_id}/recommendations")
                 return [c for c in cards(data["results"], kind) if not c["hasFile"]]
 
-        @row("Trending series this week", "The shows people can't stop talking about", "wide")
+        @row("trending_series", "Trending series this week", "The shows people can't stop talking about", "wide")
         async def _():
             data = await tmdb.get("/trending/tv/week", ttl=6 * 3600)
             items = cards(data["results"], "tv")
@@ -267,18 +268,18 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
             name = MOVIE_GENRES[gid]
             page = _seed(f"genre{gid}").randint(1, 3)
 
-            @row(f"{name} movies", GENRE_HINTS.get(name, f"Today's {name.lower()} picks"))
+            @row("movie_genres", f"{name} movies", GENRE_HINTS.get(name, f"Today's {name.lower()} picks"))
             async def _(gid=gid, page=page):
                 data = await tmdb.get("/discover/movie", with_genres=gid, sort_by="popularity.desc",
                                       **{"vote_count.gte": 300}, page=page)
                 return cards(data["results"], "movie")
 
-        @row("Popular movies", "What people are watching everywhere")
+        @row("popular_movies", "Popular movies", "What people are watching everywhere")
         async def _():
             data, data2 = await asyncio.gather(tmdb.get("/movie/popular"), tmdb.get("/movie/popular", page=2))
             return cards(data["results"] + data2["results"], "movie", 30)
 
-        @row("Popular series", "The most watched shows right now", "wide")
+        @row("popular_series", "Popular series", "The most watched shows right now", "wide")
         async def _():
             data, data2 = await asyncio.gather(tmdb.get("/tv/popular"), tmdb.get("/tv/popular", page=2))
             return cards(data["results"] + data2["results"], "tv", 30)
@@ -286,7 +287,7 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
         for gid in _seed("tvgenres").sample(sorted(TV_GENRES), 2):
             gname = TV_GENRES[gid]
 
-            @row(f"{gname} series", GENRE_HINTS.get(gname, f"{gname} shows worth a binge"))
+            @row("series_genres", f"{gname} series", GENRE_HINTS.get(gname, f"{gname} shows worth a binge"))
             async def _(gid=gid):
                 data = await tmdb.get("/discover/tv", with_genres=gid, sort_by="popularity.desc",
                                       **{"vote_count.gte": 150})
@@ -294,35 +295,35 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
 
         decade = _seed("decade").choice([1970, 1980, 1990, 2000, 2010])
 
-        @row(f"Best of the {decade}s", f"Classics from the {str(decade)[2:]}s everyone should see")
+        @row("decade", f"Best of the {decade}s", f"Classics from the {str(decade)[2:]}s everyone should see")
         async def _(decade=decade):
             data = await tmdb.get("/discover/movie", sort_by="vote_count.desc",
                                   **{"primary_release_date.gte": f"{decade}-01-01",
                                      "primary_release_date.lte": f"{decade + 9}-12-31"})
             return cards(data["results"], "movie")
 
-        @row("New on streaming this week", f"Just out to stream or rent ({region})", "wide")
+        @row("new_streaming", "New on streaming this week", f"Just out to stream or rent ({region})", "wide")
         async def _():
             since = (today - dt.timedelta(days=21)).isoformat()
             data = await tmdb.get("/discover/movie", region=region, with_release_type="4|5", sort_by="popularity.desc",
                                   **{"release_date.gte": since, "release_date.lte": today.isoformat()})
             return cards(data["results"], "movie")
 
-        @row("New series", "Started in the last few weeks")
+        @row("new_series", "New series", "Started in the last few weeks")
         async def _():
             since = (today - dt.timedelta(days=30)).isoformat()
             data = await tmdb.get("/discover/tv", sort_by="popularity.desc", **{
                 "first_air_date.gte": since, "first_air_date.lte": today.isoformat(), "vote_count.gte": 5})
             return cards(data["results"], "tv")
 
-        @row("Coming soon to cinemas", "Add them now, they download on release")
+        @row("coming_soon", "Coming soon to cinemas", "Add them now, they download on release")
         async def _():
             data = await tmdb.get("/movie/upcoming", region=region)
             return cards(data["results"], "movie")
 
         soon, year_out = (today + dt.timedelta(days=1)).isoformat(), (today + dt.timedelta(days=365)).isoformat()
 
-        @row("Most anticipated movies", "Coming in the next months, add them now", "wide")
+        @row("anticipated", "Most anticipated movies", "Coming in the next months, add them now", "wide")
         async def _():
             q = {"primary_release_date.gte": soon, "primary_release_date.lte": year_out}
             data, data2 = await asyncio.gather(
@@ -332,7 +333,7 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
             hero_pool.extend(c for c in items[:3] if c["fanart"])
             return items
 
-        @row("Upcoming series", "New shows on the way")
+        @row("upcoming_series", "Upcoming series", "New shows on the way")
         async def _():
             q = {"first_air_date.gte": soon, "first_air_date.lte": year_out}
             data, data2 = await asyncio.gather(
@@ -340,7 +341,7 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
                 tmdb.get("/discover/tv", sort_by="popularity.desc", page=2, **q))
             return cards(data["results"] + data2["results"], "tv", 30)
 
-        @row("Hidden gems", f"Highly rated picks for your {weekday}")
+        @row("gems", "Hidden gems", f"Highly rated picks for your {weekday}")
         async def _():
             page = _seed("gems").randint(1, 15)
             data = await tmdb.get("/movie/top_rated", page=page)
@@ -348,19 +349,19 @@ async def build_home(tmdb: Tmdb, radarr: ArrClient, sonarr: ArrClient) -> dict:
             _seed("gems-order").shuffle(results)
             return cards(results, "movie")
 
-        @row("New episodes today", "Series airing today", "wide")
+        @row("airing_today", "New episodes today", "Series airing today", "wide")
         async def _():
             data = await tmdb.get("/tv/airing_today", ttl=3 * 3600)
             return cards(sorted(data["results"], key=lambda r: -r.get("popularity", 0)), "tv")
 
-        @row("Binge-worthy classics", "Top rated series of all time")
+        @row("classics", "Binge-worthy classics", "Top rated series of all time")
         async def _():
             page = _seed("tvtop").randint(1, 5)
             data = await tmdb.get("/tv/top_rated", page=page)
             return cards(data["results"], "tv")
 
     if radarr.enabled:
-        @row("Radarr recommends", "Based on the movies in your library")
+        @row("radarr", "Radarr recommends", "Based on the movies in your library")
         async def _():
             data = await radarr.get("/importlist/movie", includeRecommendations="true")
             data = [m for m in (data or []) if not m.get("isExcluded") and m.get("tmdbId") not in library.movies]

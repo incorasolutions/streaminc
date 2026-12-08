@@ -51,7 +51,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0007.os0004"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0008.os0004"
 from contextlib import asynccontextmanager
 
 
@@ -544,12 +544,23 @@ _home_cache: dict[str, tuple[float, dict]] = {}
 
 @app.get("/api/discover", dependencies=auth)
 async def discover(request: Request, refresh: bool = False):
-    data = await _discover(refresh)
+    data = _arrange_home(await _discover(refresh))
     if not _is_kids(request):
         return data
     kids = _kids_only(data)  # Kids accounts: family titles only, empty rows dropped
     kids["rows"] = [r for r in kids.get("rows", []) if r.get("items")]
     return kids
+
+
+def _arrange_home(data: dict) -> dict:
+    """Home's rows in the order chosen in Control, hidden ones left out (applied per request: a change shows at
+    once). Rows of the same kind (the streaming services, the genres…) stay together in their own order."""
+    order = cfg.home_rows(settings.home_rows)
+    pos = {k: i for i, (k, _) in enumerate(order)}
+    hidden = {k for k, shown in order if not shown}
+    rows = [r for r in data.get("rows", []) if r.get("key") not in hidden]
+    rows.sort(key=lambda r: pos.get(r.get("key"), len(pos)))       # stable: same-kind rows keep their order
+    return {**data, "rows": [{k: v for k, v in r.items() if k != "key"} for r in rows]}
 
 
 async def _discover(refresh: bool = False):
@@ -3005,8 +3016,13 @@ async def certificate_ca():
 
 # --------------------------------------------------------------------------- Control + activity log
 
-CONTROL = ("cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
+CONTROL = ("home_rows", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
            "box_os_updates", "box_os_update_time", "box_retry_seconds", "box_cache_gb", "box_details_days")
+
+
+@app.get("/api/home/rows/default", dependencies=owner)
+async def home_rows_default():
+    return {"rows": [{"key": k, "label": v, "shown": True} for k, v in cfg.HOME_ROWS.items()]}
 
 
 @app.get("/api/box/control", dependencies=auth)
@@ -3375,7 +3391,8 @@ async def setup_ui():
 
 @app.get("/api/config", dependencies=owner)
 async def get_config():
-    return {"values": cfg.export(settings), "configFile": cfg.CONFIG_FILE}
+    return {"values": cfg.export(settings), "configFile": cfg.CONFIG_FILE,
+            "homeRows": [{"key": k, "label": cfg.HOME_ROWS[k], "shown": shown} for k, shown in cfg.home_rows(settings.home_rows)]}
 
 
 @app.post("/api/config", dependencies=owner)

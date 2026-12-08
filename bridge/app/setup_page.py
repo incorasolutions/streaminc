@@ -41,6 +41,8 @@ button.primary:hover{background:var(--accent);color:#060c1c}
 #users a{color:var(--accent);word-break:break-all}
 #users select{width:auto;min-width:140px;margin:6px 14px 6px 0;padding:6px 10px}
 #users h3,#control h3,section h3{margin:18px 0 6px}
+button[disabled]{opacity:.35;cursor:default}
+#home-rows td{padding-top:4px;padding-bottom:4px}
 .secret{position:relative}.secret button{position:absolute;right:6px;top:5px;padding:4px 10px;font-size:12px}
 table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
 td{padding:6px 8px;border-top:1px solid var(--line);vertical-align:top;word-break:break-all}
@@ -53,7 +55,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0007 os.0004</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0008 os.0004</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -385,6 +387,13 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
     <p class="hint">What the bridge and the TV boxes do by themselves. Everything they did is in the <b>activity
       log</b> below. Changes apply after <b>Save settings</b>, without a restart; TV boxes pick them up when they
       connect and every 30 minutes.</p>
+    <h3>Home rows</h3>
+    <p class="hint">The Discover rows on Home, in every app (TV, phone, tablet, PC, TV box), for everyone: their order
+      (↑ ↓) and whether they show. Your own rows (Continue watching, Recently added, your library) always come first.
+      Rows without a TMDB key or Radarr don't show either way. Shows at once after Save settings.</p>
+    <input type="hidden" name="home_rows">
+    <div id="home-rows"></div>
+    <div class="row"><button type="button" onclick="homeRowsReset()">Back to the default order</button></div>
     <h3>Certificates (the bridge's own authority, all local)</h3>
     <div class="grid">
       <div><label>Lifetime of new certificates (years, 1–10)</label><input name="cert_years" type="number" min="1" max="10"></div>
@@ -487,7 +496,7 @@ function badge(id, ok, text){ const b = $("#b-"+id); if (!b) return; b.className
 
 async function load(){
   try {
-    const {values: v, configFile} = await api("GET", "/api/config");
+    const r = await api("GET", "/api/config"); const {values: v, configFile} = r;
     $("#auth").hidden = true; $("#cfgfile").textContent = configFile;
     for (const el of F().elements) if (el.name && v[el.name] !== undefined && el.tagName !== "SELECT") el.value = v[el.name];
     F().elements.auto_detect.value = (v.auto_detect || "on").toLowerCase() === "off" ? "off" : "on";
@@ -506,6 +515,7 @@ async function load(){
     if (v.music_api_key) test("aurral", true);
     if (v.remote_host) remoteCheck();
     for (const n of ["artfill", "app_updates_auto", "box_os_updates"]) F().elements[n].value = v[n];
+    homeRows = r.homeRows || []; homeRowsDraw();
     activityLoad();
   } catch(e) { $("#m-save").innerHTML = `<span class="bad">${e.message}</span>`; }
 }
@@ -664,6 +674,21 @@ async function signCsr(){
     m.innerHTML = `<span class="ok">✓ Signed: ${esc(file)} downloaded (certificate + CA), until ${new Date(r.expires * 1000).toLocaleDateString()}</span>`;
     $("#csr-pem").value = ""; devices();
   } catch(e){ m.innerHTML = `<span class="bad">✗ ${esc(e.message)}</span>`; }
+}
+let homeRows = [];
+function homeRowsDraw(){
+  F().elements.home_rows.value = homeRows.map(x => (x.shown ? "" : "-") + x.key).join(",");
+  $("#home-rows").innerHTML = `<table>` + homeRows.map((x, i) => `<tr>
+    <td style="width:2.5em;white-space:nowrap;color:var(--muted)">${i + 1}</td>
+    <td><label style="display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" style="width:auto"
+      ${x.shown ? "checked" : ""} onchange="homeRows[${i}].shown = this.checked; homeRowsDraw()">
+      <span style="${x.shown ? "" : "color:var(--muted);text-decoration:line-through"}">${esc(x.label)}</span></label></td>
+    <td style="white-space:nowrap"><button type="button" ${i ? "" : "disabled"} onclick="homeRowsMove(${i}, -1)">↑</button>
+      <button type="button" ${i < homeRows.length - 1 ? "" : "disabled"} onclick="homeRowsMove(${i}, 1)">↓</button></td></tr>`).join("") + `</table>`;
+}
+function homeRowsMove(i, d){ const x = homeRows.splice(i, 1)[0]; homeRows.splice(i + d, 0, x); homeRowsDraw(); }
+async function homeRowsReset(){
+  try { homeRows = (await api("GET", "/api/home/rows/default")).rows; homeRowsDraw(); } catch(e){ alert(e.message); }
 }
 async function activityLoad(){
   const m = $("#m-act");
