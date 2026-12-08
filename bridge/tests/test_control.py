@@ -87,3 +87,34 @@ def test_every_home_row_has_a_known_key():
     src = open(main.discovery.__file__).read()
     keys = re.findall(r'@row\("(\w+)"', src)
     assert keys and set(keys) == set(cfg.HOME_ROWS) and len(keys) == len(cfg.HOME_ROWS)
+
+
+def test_secure_ports(client, monkeypatch):
+    monkeypatch.setattr(main, "_gate", None)
+    assert client.post("/api/config", json={"secure_port": "9443"}).status_code == 200
+    h = client.get("/api/health").json()
+    assert h["secure"]["port"] == 9443
+    assert client.post("/api/config", json={"secure_listen": str(main.HTTP_PORT)}).status_code == 400
+    assert client.post("/api/config", json={"secure_port": "70000"}).status_code == 400
+
+
+async def test_gate_moves_to_a_new_listening_port(tmp_path, monkeypatch):
+    import httpx
+    from app import tls
+    monkeypatch.setattr(cfg, "CONFIG_FILE", str(tmp_path / "settings.json"))
+    for k in cfg.EDITABLE:
+        monkeypatch.setattr(main.settings, k, getattr(main.settings, k))
+    monkeypatch.setattr(main.settings, "api_key", "")
+    gate = tls.Gate(tls.Authority(str(tmp_path / "tls")), 0, 1, host="127.0.0.1")
+    await gate.start()
+    monkeypatch.setattr(main, "_gate", gate)
+    try:
+        import socket
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            free = sock.getsockname()[1]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
+            assert (await c.post("/api/config", json={"secure_listen": str(free)})).status_code == 200
+        assert gate.bound_port == free and main.settings.secure_listen == free
+    finally:
+        await gate.stop()

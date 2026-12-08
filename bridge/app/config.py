@@ -132,6 +132,10 @@ class Settings:
     metadata_scan_time: str = field(default_factory=lambda: _env("METADATA_SCAN_TIME", "03:30"))
     artfill: str = field(default_factory=lambda: _env("ARTFILL", "on"))
     app_updates_auto: str = field(default_factory=lambda: _env("APP_UPDATES_AUTO", "on"))
+    # The secure port: what the bridge listens on (inside its container) and what devices are told to use at home
+    # (the host side of the docker-compose mapping, when it differs).
+    secure_listen: int = field(default_factory=lambda: int(_env("TLS_PORT", "8788")))
+    secure_port: int = field(default_factory=lambda: int(_env("SECURE_PORT", "") or _env("TLS_PORT", "8788")))
     app_updates_source: str = field(default_factory=lambda: _env("APP_UPDATES_SOURCE", "both"))
     app_updates_hold: str = field(default_factory=lambda: _env("APP_UPDATES_HOLD", ""))
     box_os_updates: str = field(default_factory=lambda: _env("BOX_OS_UPDATES", "restart"))
@@ -219,6 +223,8 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "metadata_scan_time": ("METADATA_SCAN_TIME", "time_or_off"),
     "artfill": ("ARTFILL", "onoff"),
     "app_updates_auto": ("APP_UPDATES_AUTO", "onoff"),
+    "secure_listen": ("TLS_PORT", "num"),
+    "secure_port": ("SECURE_PORT", "num"),
     "app_updates_source": ("APP_UPDATES_SOURCE", "choice"),
     "app_updates_hold": ("APP_UPDATES_HOLD", "platforms"),
     "box_os_updates": ("BOX_OS_UPDATES", "choice"),
@@ -275,6 +281,8 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
     "cert_renew_days": (365, 7, 1825, "Renew before the end (days)"),
     "detect_sweep_hours": (12, 0, 168, "Intro/credits library pass (hours, 0 = off)"),
     "box_retry_seconds": (15, 5, 600, "TV box: retry every (seconds)"),
+    "secure_listen": (8788, 1, 65535, "Secure port the bridge listens on"),
+    "secure_port": (8788, 1, 65535, "Secure port your devices use at home"),
     "box_cache_gb": (3, 1, 100, "TV box: picture cache (GB)"),
     "box_details_days": (3, 1, 60, "TV box: keep details (days)"),
 }

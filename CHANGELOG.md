@@ -24,6 +24,23 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0012 os.0007 (2026-12-08): Ports in Control
+
+`1.0-v0008.s0008.t0000.m0001.b0012.os0007` — the bridge, every app (Android TV, phone, tablet, Windows, Linux) and the TV box.
+
+- **Control → Ports**:
+  - **Secure port your devices use at home** (8788): what the bridge tells devices. With Docker, change the
+    left side of the mapping in `docker-compose.yml` (e.g. `"9443:8788"`) and set this to 9443.
+  - **Secure port the bridge listens on** (8788, inside its container): the bridge moves to the new port at once,
+    no restart. It can't be the plain port.
+  - The **plain port** (the setup page, 8787 inside) belongs to Docker: the page shows the one you opened it on and
+    the docker-compose line to change. The port from outside is still **Remote access → port forwarded on your
+    router**.
+- **Devices follow a new secure port by themselves.** Apps and TV boxes now learn it every time they connect, not
+  only when they pair. When the old port doesn't answer at home, they ask the bridge on the plain address, take the
+  new port and connect straight away. Nobody pairs again.
+- The changes are in the activity log. Settings: `secure_port` (`SECURE_PORT`) and `secure_listen` (`TLS_PORT`).
+
 ## 1.0 · b.0011 os.0006 (2026-12-08): App updates source in Control
 
 `1.0-v0008.s0008.t0000.m0001.b0011.os0006` — the bridge only; the apps and the TV box are unchanged.

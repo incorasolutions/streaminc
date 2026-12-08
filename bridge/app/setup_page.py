@@ -55,7 +55,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0011 os.0006</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0012 os.0007</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -395,6 +395,18 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
     <input type="hidden" name="home_rows">
     <div id="home-rows"></div>
     <div class="row"><button type="button" onclick="homeRowsReset()">Back to the default order</button></div>
+    <h3>Ports</h3>
+    <div class="grid">
+      <div><label>Secure port your devices use at home</label><input name="secure_port" type="number" min="1" max="65535"></div>
+      <div><label>Secure port the bridge listens on (inside its container)</label><input name="secure_listen" type="number" min="1" max="65535"></div>
+    </div>
+    <p class="hint" id="ports-hint">With Docker, keep <b>the bridge listens on</b> at 8788 and change only the left side of
+      the mapping in <code>docker-compose.yml</code>, e.g. <code>"9443:8788"</code>, then set <b>your devices use</b> to
+      9443. The bridge moves to a new listening port at once. Devices learn a new port the next time they connect:
+      at home they reach the bridge on the plain port meanwhile, so nobody needs to pair again.
+      The plain port (this page, <b id="plain-port">8787</b>) is Docker's: change it in <code>docker-compose.yml</code>
+      (<code>"8080:8787"</code>, then open this page on 8080 and update the bridge address on devices that use it).
+      From outside your home: <b>Remote access</b> → port forwarded on your router.</p>
     <h3>Certificates (the bridge's own authority, all local)</h3>
     <div class="grid">
       <div><label>Lifetime of new certificates (years, 1–10)</label><input name="cert_years" type="number" min="1" max="10"></div>
@@ -540,6 +552,7 @@ async function load(){
     if (v.remote_host) remoteCheck();
     for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "app_updates_source"]) F().elements[n].value = v[n];
     holdDraw(v.app_updates_hold || "");
+    $("#plain-port").textContent = location.port || (location.protocol === "https:" ? "443" : "80");
     homeRows = r.homeRows || []; homeRowsDraw();
     activityLoad();
   } catch(e) { $("#m-save").innerHTML = `<span class="bad">${e.message}</span>`; }

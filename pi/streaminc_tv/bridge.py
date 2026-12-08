@@ -190,7 +190,7 @@ class Bridge:
 
     # ------------------------------------------------------------------ connecting
 
-    def connect(self, device_name: str) -> dict:
+    def connect(self, device_name: str, _again: bool = True) -> dict:
         """Pair once (at home), then the secure port at home or away; returns the bridge's health (features…)."""
         if not self.paired:
             self.route = "plain"
@@ -202,8 +202,8 @@ class Bridge:
                 return h
             priv, pub = new_key()
             e = self.call("POST", "/api/devices/enroll", json={"publicKey": pub, "name": device_name})
+            self._learn(h)            # (before the pairing is stored: the port that came with the pairing wins)
             self.store.set(deviceKey=priv, deviceCert=e["cert"], bridgeCa=e["ca"], securePort=e.get("port", 8788))
-            self._learn(h)
         home_host = urlsplit(self.url).hostname
         routes = [("home", home_host, self.store.get("securePort", 8788))] if home_host else []
         if self.store.get("remoteHost"):
@@ -230,7 +230,8 @@ class Bridge:
             if routes:  # the plain home port is only a fallback: say what really failed
                 raise BridgeError(f"The bridge didn't answer on its secure address ({last}).") from e
             raise
-        self._learn(h)
+        if self._learn(h) and _again:   # the bridge's secure port changed (its Control): straight onto the new one
+            return self.connect(device_name, _again=False)
         return h
 
     @property
@@ -240,12 +241,19 @@ class Bridge:
             return f"https://{self.store.get('activeHost')}:{self.store.get('activePort')}"
         return self.url
 
-    def _learn(self, h: dict) -> None:
-        r = (h.get("secure") or {}).get("remote") or {}
+    def _learn(self, h: dict) -> bool:
+        """Remember what the bridge says about itself; True when its secure port at home changed."""
+        sec = h.get("secure") or {}
+        port, moved = int(sec.get("port") or 0), False
+        if self.paired and port and port != self.store.get("securePort", 8788):
+            self.store.set(securePort=port)
+            moved = True
+        r = sec.get("remote") or {}
         prof = h.get("profile") or {}
         self.store.set(remoteHost=r.get("host", ""), remotePort=int(r.get("port") or 0),
                        householdAudio=(h.get("features") or {}).get("audioLanguage", ""),
                        profileName=prof.get("name", self.store.get("profileName", "")), profileKids=bool(prof.get("kids")))
+        return moved
 
     def join(self, address: str, code: str, device_name: str) -> dict:
         """An invite code: at home (plain address) or from outside (the secure port, e.g. https://myhome.example.com:8788)."""

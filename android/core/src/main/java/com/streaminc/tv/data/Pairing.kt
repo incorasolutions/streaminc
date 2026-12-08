@@ -23,7 +23,7 @@ data class Features(
  * or through the public name when away (whichever worked last first). Falls back to the plain address at home.
  */
 object Pairing {
-    suspend fun connect(api: Api, prefs: Prefs, deviceName: String): SecureResult {
+    suspend fun connect(api: Api, prefs: Prefs, deviceName: String, again: Boolean = true): SecureResult {
         if (Secure.load(prefs) == null) {
             prefs.secureOn = false
             prefs.activeHost = null; prefs.activePort = 0
@@ -61,13 +61,25 @@ object Pairing {
             lastError = "$host:$port didn't answer (${ok.exceptionOrNull()?.message})"
         }
         prefs.secureOn = false; prefs.activeHost = null; prefs.activePort = 0
+        // The bridge's secure port may have moved (its Control): ask on the plain address at home, then try again.
+        if (again && home != null) {
+            Api.useIdentity(null) { api.bridgeHost }
+            val h = runCatching { api.health(timeoutSec = 6) }.getOrNull()
+            if (h != null && learnRemote(prefs, h)) return connect(api, prefs, deviceName, again = false)
+            Api.useIdentity(id) { api.bridgeHost }
+        }
         return SecureResult("plain", error = if (away == null) "Secure port didn't answer: $lastError"
             else "Couldn't reach your bridge at home or at ${away.second}: $lastError")
     }
 
     /** Remember the public name the bridge advertises (set up on its setup page), for when you're away. */
-    fun learnRemote(prefs: Prefs, h: JsonObject) {
-        val r = (h["secure"] as? JsonObject)?.get("remote") as? JsonObject
+    fun learnRemote(prefs: Prefs, h: JsonObject): Boolean {
+        val sec = h["secure"] as? JsonObject
+        // The secure port at home, as the bridge says now (it can change on the bridge: Control → Ports).
+        val home = (sec?.get("port") as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+        val moved = prefs.deviceCert.isNotBlank() && home > 0 && home != prefs.securePort
+        if (moved) prefs.securePort = home
+        val r = sec?.get("remote") as? JsonObject
         val host = (r?.get("host") as? JsonPrimitive)?.content.orEmpty()
         val port = (r?.get("port") as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
         if (host != prefs.remoteHost) prefs.remoteHost = host
@@ -75,6 +87,7 @@ object Pairing {
         // The household's preferred audio language (bridge setup page, e.g. "ru" for Russian dubbed).
         val audio = ((h["features"] as? JsonObject)?.get("audioLanguage") as? JsonPrimitive)?.content.orEmpty()
         if (audio != prefs.householdAudio) prefs.householdAudio = audio
+        return moved
     }
 
     fun features(h: JsonObject): Features {

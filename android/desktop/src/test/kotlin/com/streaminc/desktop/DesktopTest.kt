@@ -169,6 +169,16 @@ class DesktopTest {
         check(p.effectiveAudio() == "en")
     }
 
+    /** The bridge's secure port changed (Control → Ports): a paired device learns it, an unpaired one doesn't. */
+    @Test fun learnsANewSecurePort() {
+        val p = Prefs(DesktopStore(File(tmp.root, "port.properties")))
+        val health = com.streaminc.tv.data.Api.json.parseToJsonElement("""{"secure":{"port":9443,"running":true}}""") as kotlinx.serialization.json.JsonObject
+        check(!com.streaminc.tv.data.Pairing.learnRemote(p, health) && p.securePort == 8788)
+        p.deviceCert = "cert"
+        check(com.streaminc.tv.data.Pairing.learnRemote(p, health) && p.securePort == 9443)
+        check(!com.streaminc.tv.data.Pairing.learnRemote(p, health))
+    }
+
     /** Windows / Linux: Who's watching? draws the profiles (Kids marked). */
     @Test fun whoIsWatching() {
         shoot("w9-profiles") { app ->

@@ -40,7 +40,8 @@ def live_bridge(tmp_path, monkeypatch):
         gate = tls.Gate(main.authority(), 0, up, host="127.0.0.1")
         await gate.start()
         monkeypatch.setattr(main, "_gate", gate)
-        monkeypatch.setattr(main, "TLS_PORT", gate.bound_port)
+        monkeypatch.setattr(main.settings, "secure_port", gate.bound_port)      # what devices are told (Control → Ports)
+        monkeypatch.setattr(main.settings, "secure_listen", gate.bound_port)
         state.update(http=up, tls=gate.bound_port, server=server, task=task, gate=gate)
         while not state.get("stop"):
             await asyncio.sleep(0.05)

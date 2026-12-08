@@ -51,7 +51,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0011.os0006"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0012.os0007"
 from contextlib import asynccontextmanager
 
 
@@ -391,7 +391,7 @@ async def health(request: Request):
             "introDetection": await asyncio.to_thread(_detect_on),
             # Optional add-ons: each is off until set up on the setup page; the TV only shows what's on.
             "features": _profile_features(request), "user": _whoami(_user(request)), "profile": _profile(request),
-            "secure": {"port": TLS_PORT, "running": bool(_gate and _gate.running), **_remote_info()}}
+            "secure": {"port": settings.secure_port, "running": bool(_gate and _gate.running), **_remote_info()}}
 
 
 def _features(u: dict | None) -> dict:
@@ -2851,7 +2851,7 @@ def _remote_join() -> dict:
     """Joining from outside: in the streaminc app, this address + the invite code (only with remote access set up)."""
     if not settings.remote_host:
         return {}
-    return {"remoteAddress": f"https://{settings.remote_host}:{int(settings.remote_port or TLS_PORT)}"}
+    return {"remoteAddress": f"https://{settings.remote_host}:{int(settings.remote_port or settings.secure_port)}"}
 
 
 # --------------------------------------------------------------------------- secure connection (own CA + TLS gate)
@@ -2878,7 +2878,7 @@ def authority() -> tls_mod.Authority:
 async def _start_gate() -> None:
     global _gate
     try:
-        _gate = tls_mod.Gate(await asyncio.to_thread(authority), TLS_PORT, HTTP_PORT)
+        _gate = tls_mod.Gate(await asyncio.to_thread(authority), settings.secure_listen, HTTP_PORT)
         await _gate.start()
     except Exception as e:  # noqa: BLE001 - the bridge must start anyway (plain port keeps working)
         _gate = None
@@ -2905,7 +2905,8 @@ async def _gate_reload() -> None:
 
 def _secure_info() -> dict:
     a = authority()
-    return {"port": TLS_PORT, "running": bool(_gate and _gate.running), "error": _gate.error if _gate else None,
+    return {"port": settings.secure_port, "listen": settings.secure_listen, "plain": HTTP_PORT,
+            "running": bool(_gate and _gate.running), "error": _gate.error if _gate else None,
             "caFingerprint": a.ca_fingerprint(), "caShort": tls_mod.short(a.ca_fingerprint())}
 
 
@@ -2919,7 +2920,7 @@ def _remote_info() -> dict:
     """Where apps can reach the secure port from outside your home (only when set up)."""
     if not settings.remote_host:
         return {}
-    return {"remote": {"host": settings.remote_host, "port": int(settings.remote_port or TLS_PORT)}}
+    return {"remote": {"host": settings.remote_host, "port": int(settings.remote_port or settings.secure_port)}}
 
 
 async def _duckdns_loop() -> None:
@@ -2939,8 +2940,8 @@ async def remote_check():
         await duckdns.update(settings.duckdns_domain, settings.duckdns_token)
     if settings.ddns_update_url:
         await own_ddns.update(settings.ddns_update_url)
-    out = await remote_mod.check(settings.remote_host, int(settings.remote_port or TLS_PORT), authority().ca_pem())
-    return {**out, "duckdns": duckdns.last, "ddns": own_ddns.last, "host": settings.remote_host, "port": int(settings.remote_port or TLS_PORT)}
+    out = await remote_mod.check(settings.remote_host, int(settings.remote_port or settings.secure_port), authority().ca_pem())
+    return {**out, "duckdns": duckdns.last, "ddns": own_ddns.last, "host": settings.remote_host, "port": int(settings.remote_port or settings.secure_port)}
 
 
 class EnrollBody(BaseModel):
@@ -2963,7 +2964,7 @@ async def device_enroll(body: EnrollBody, request: Request):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     actlog.log("bridge", "devices", f"Device paired: {rec['name']}" + (f" ({u['name']})" if u else " (owner)"))
-    return {**rec, "port": TLS_PORT}
+    return {**rec, "port": settings.secure_port}
 
 
 @app.get("/api/devices", dependencies=owner)
@@ -3016,7 +3017,7 @@ async def certificate_ca():
 
 # --------------------------------------------------------------------------- Control + activity log
 
-CONTROL = ("home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
+CONTROL = ("secure_listen", "secure_port", "home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
            "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days")
 
 
@@ -3408,10 +3409,15 @@ async def get_config():
 async def save_config(values: dict[str, Any]):
     old_host = settings.remote_host
     before = cfg.export(settings)
+    if str(values.get("secure_listen", "")).strip() == str(HTTP_PORT):
+        raise HTTPException(400, f"Secure port the bridge listens on: {HTTP_PORT} is the plain port, choose another")
     try:
         cfg.apply(settings, values)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    if _gate is not None and _gate.port != settings.secure_listen:   # the gate moves to the new port at once
+        _gate.port = settings.secure_listen
+        await _gate.restart()
     if settings.remote_host != old_host:  # the bridge's certificate also carries the public name
         try:
             await asyncio.to_thread(authority().make_server_cert, [settings.remote_host] if settings.remote_host else [])
