@@ -229,8 +229,10 @@ class Backend(QObject):
         # system updates: streamincos reads this file (strictly: mode=restart|install|off, time=HH:MM)
         mode = c.get("osUpdates") if c.get("osUpdates") in ("restart", "install", "off") else None
         at = c.get("osUpdateTime") if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(c.get("osUpdateTime", ""))) else None
+        protect = c.get("protect") if c.get("protect") in ("keep", "on", "off") else "keep"
+        when = c.get("protectRestart") if c.get("protectRestart") in ("next", "now") else "next"
         if save and mode and at:
-            text = f"mode={mode}\ntime={at}\n"
+            text = f"mode={mode}\ntime={at}\nprotect={protect}\nprotect_restart={when}\n"
             p = os.path.join(os.path.dirname(self.bridge.store.path), "os-updates.conf")
             try:
                 with open(p, encoding="utf-8") as f:
@@ -268,6 +270,25 @@ class Backend(QObject):
                          "warning" if last.get("state") == "failed" else "info")
             self.bridge.store.set(osReportedAt=at)
 
+    def _protect_report(self) -> None:
+        """The protected system's state (written by streamincos every 15 minutes), when it changed."""
+        p = os.path.join(os.path.dirname(self.bridge.store.path), "os-protect.json")
+        try:
+            with open(p, encoding="utf-8") as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            return
+        key = f"{st.get('now')}/{st.get('next')}/{st.get('message', '')}"
+        if key == self.bridge.store.get("protectReported"):
+            return
+        now, nxt, msg = st.get("now"), st.get("next"), st.get("message") or ""
+        text = f"Protected system: {now}" + ("" if nxt == now else f" now, {nxt} from the next restart")
+        if msg:
+            text += f" ({msg})"
+        failed = st.get("wanted") not in ("keep", None, nxt)
+        self._report("protection", text, "warning" if failed else "info")
+        self.bridge.store.set(protectReported=key)
+
     def _after_connect(self, fails: int, since: float, err: str) -> None:
         try:
             self._apply_control(self.bridge.call("GET", "/api/box/control", timeout=15))
@@ -280,6 +301,7 @@ class Backend(QObject):
         self._connected_once = True
         self._report("connection", text, "warning" if fails >= 5 else "info")
         self._os_update_report()
+        self._protect_report()
         if not self._watching:          # then every 30 minutes: Control changes and system update results
             self._watching = True
 
@@ -292,6 +314,7 @@ class Backend(QObject):
                     except Exception:  # noqa: BLE001
                         pass
                     self._os_update_report()
+                    self._protect_report()
             threading.Thread(target=loop, daemon=True).start()
 
     # ---------------------------------------------------------------- profiles

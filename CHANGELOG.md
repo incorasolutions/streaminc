@@ -24,6 +24,22 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0009 os.0005 (2026-12-08): Protected system in Control
+
+`1.0-v0008.s0008.t0000.m0001.b0009.os0005` — the bridge and the TV box (streamincOS); the apps are unchanged.
+
+- **Control → Protected system**, for the TV boxes:
+  - **Leave each box as it is** (the default): what you set on the box with `streamincos protect` stays.
+  - **On**: the system is read-only while the box runs, so a power cut can't damage it. Only on the
+    streamincOS image, which has the data partition; elsewhere the box refuses and says why in the log.
+  - **Off**: so you can change the system yourself, for example over SSH.
+- **When it takes effect**: at the box's next restart (you choose when), or right away (the box restarts by
+  itself, which stops what is playing). It only restarts when the change needs one.
+- The box applies the setting within 15 minutes of picking it up. This is done by streamincos's own timer (as
+  root); no new rights were given to the streaminc app.
+- The activity log shows each box's state, e.g. "Protected system: on now, off from the next restart". A box
+  that can't follow the setting shows a warning with the reason.
+
 ## 1.0 · b.0008 os.0004 (2026-12-08): Home rows in Control
 
 `1.0-v0008.s0008.t0000.m0001.b0008.os0004` — the bridge only; the apps and the TV box are unchanged (they show the new order by themselves).

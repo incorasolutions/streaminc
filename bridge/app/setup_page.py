@@ -55,7 +55,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0008 os.0004</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0009 os.0005</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -415,17 +415,27 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
         <option value="install">Install, never restart by itself (the box's menu offers it)</option>
         <option value="off">Off (only from the box's menu: Update the system)</option></select></div>
       <div><label>Every day at (HH:MM, box time; up to 3 hours later if the box was off)</label><input name="box_os_update_time" placeholder="04:00"></div>
+      <div><label>Protected system (read-only while the box runs, like LibreELEC)</label><select name="box_protect">
+        <option value="keep">Leave each box as it is</option>
+        <option value="on">On (streamincOS image only: needs its data partition)</option>
+        <option value="off">Off (so you can change the system yourself, e.g. over SSH)</option></select></div>
+      <div><label>A protection change takes effect</label><select name="box_protect_restart">
+        <option value="next">At the box's next restart (you choose when)</option>
+        <option value="now">Right away: the box restarts by itself (stops what is playing)</option></select></div>
       <div><label>Can't reach the bridge: try again every (seconds)</label><input name="box_retry_seconds" type="number" min="5" max="600"></div>
       <div><label>Pictures kept on the box (GB)</label><input name="box_cache_gb" type="number" min="1" max="100"></div>
       <div><label>Details kept on the box (days)</label><input name="box_details_days" type="number" min="1" max="60"></div>
     </div>
+    <p class="hint">Boxes apply the protection setting within 15 minutes of picking it up; each box writes its state
+      (now / from the next start) to the activity log. With protection on, updates still reach the real system
+      disk. Changing the system yourself: set Off, restart the box, make the change, then set On.</p>
     <h3>Activity log</h3>
     <div class="row">
       <select id="act-source" style="width:auto" onchange="activityLoad()"><option value="">Everything</option></select>
       <select id="act-kind" style="width:auto" onchange="activityLoad()"><option value="">All kinds</option>
         <option>bridge</option><option>certificates</option><option>devices</option><option>users</option>
         <option>settings</option><option>detection</option><option>metadata</option><option>updates</option>
-        <option>connection</option></select>
+        <option>connection</option><option>protection</option></select>
       <select id="act-level" style="width:auto" onchange="activityLoad()"><option value="">Any level</option><option value="warning">Warnings</option><option value="error">Errors</option></select>
       <button type="button" onclick="activityLoad()">Refresh</button><span class="msg" id="m-act"></span>
     </div>
@@ -514,7 +524,7 @@ async function load(){
     if (v.music_url) test("music", true);
     if (v.music_api_key) test("aurral", true);
     if (v.remote_host) remoteCheck();
-    for (const n of ["artfill", "app_updates_auto", "box_os_updates"]) F().elements[n].value = v[n];
+    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart"]) F().elements[n].value = v[n];
     homeRows = r.homeRows || []; homeRowsDraw();
     activityLoad();
   } catch(e) { $("#m-save").innerHTML = `<span class="bad">${e.message}</span>`; }

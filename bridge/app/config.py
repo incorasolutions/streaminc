@@ -134,6 +134,8 @@ class Settings:
     app_updates_auto: str = field(default_factory=lambda: _env("APP_UPDATES_AUTO", "on"))
     box_os_updates: str = field(default_factory=lambda: _env("BOX_OS_UPDATES", "restart"))
     box_os_update_time: str = field(default_factory=lambda: _env("BOX_OS_UPDATE_TIME", "04:00"))
+    box_protect: str = field(default_factory=lambda: _env("BOX_PROTECT", "keep"))
+    box_protect_restart: str = field(default_factory=lambda: _env("BOX_PROTECT_RESTART", "next"))
     box_retry_seconds: int = field(default_factory=lambda: int(_env("BOX_RETRY_SECONDS", "15")))
     box_cache_gb: int = field(default_factory=lambda: int(_env("BOX_CACHE_GB", "3")))
     box_details_days: int = field(default_factory=lambda: int(_env("BOX_DETAILS_DAYS", "3")))
@@ -216,6 +218,8 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "app_updates_auto": ("APP_UPDATES_AUTO", "onoff"),
     "box_os_updates": ("BOX_OS_UPDATES", "choice"),
     "box_os_update_time": ("BOX_OS_UPDATE_TIME", "time"),
+    "box_protect": ("BOX_PROTECT", "choice"),
+    "box_protect_restart": ("BOX_PROTECT_RESTART", "choice"),
     "box_retry_seconds": ("BOX_RETRY_SECONDS", "num"),
     "box_cache_gb": ("BOX_CACHE_GB", "num"),
     "box_details_days": ("BOX_DETAILS_DAYS", "num"),
@@ -268,7 +272,8 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
     "box_cache_gb": (3, 1, 100, "TV box: picture cache (GB)"),
     "box_details_days": (3, 1, 60, "TV box: keep details (days)"),
 }
-CHOICES: dict[str, tuple[str, ...]] = {"box_os_updates": ("restart", "install", "off")}
+CHOICES: dict[str, tuple[str, ...]] = {"box_os_updates": ("restart", "install", "off"),
+                                      "box_protect": ("keep", "on", "off"), "box_protect_restart": ("next", "now")}
 
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/config/settings.json")
 

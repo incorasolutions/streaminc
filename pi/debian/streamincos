@@ -311,8 +311,37 @@ control_value() {  # control_value <key> <allowed pattern> <default>: one line o
   echo "${v:-$3}"
 }
 
+PROTECT_STATUS="$DATA/os-protect.json"   # protection now / from the next start, for the bridge's activity log
+
+protect_control() {  # the bridge's Control: protected system on / off / keep (as set on this box), checked every 15 min
+  local want when next now msg="" changed=""
+  want=$(control_value protect 'on|off|keep' keep)
+  when=$(control_value protect_restart 'now|next' next)
+  next=off; grep -q "overlayroot=tmpfs" "$BOOT/cmdline.txt" 2>/dev/null && next=on
+  if [ "$want" != keep ] && [ "$want" != "$next" ]; then
+    if msg=$( (protect "$want") 2>&1 ); then
+      changed=1; next="$want"; msg="turned $want by the bridge's Control"
+    else
+      msg=$(printf '%s' "$msg" | tr '\n"' '  ' | cut -c1-200)
+    fi
+  fi
+  now=off; protected_now && now=on
+  mkdir -p "$DATA"
+  printf '{"now": "%s", "next": "%s", "wanted": "%s", "message": "%s", "at": %s}\n' \
+    "$now" "$next" "$want" "$msg" "$(date +%s)" > "$PROTECT_STATUS.tmp"
+  chmod 644 "$PROTECT_STATUS.tmp"
+  mv -f "$PROTECT_STATUS.tmp" "$PROTECT_STATUS"
+  if [ -n "$changed" ] && [ "$when" = now ] && [ "$now" != "$next" ]; then
+    echo "Protected system $next: restarting now (bridge → Control)."
+    run systemctl reboot
+    return 1
+  fi
+  return 0
+}
+
 scheduled() {  # streamincos-update.timer, every 15 minutes: once a day, at the bridge's chosen time (Control)
   local mode at today now_m at_m late
+  protect_control || return 0
   mode=$(control_value mode 'restart|install|off' restart)
   at=$(control_value time '([01][0-9]|2[0-3]):[0-5][0-9]' 04:00)
   [ "$mode" = off ] && { echo "Scheduled updates are off (bridge → Control)."; return 0; }

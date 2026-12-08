@@ -63,8 +63,10 @@ and gone at the next start, so a power cut can't damage it. streaminc's settings
   box restarts. System and security updates run every night the same way, at 04:00 with a restart only if
   something changed, unless you choose otherwise on the bridge (setup page → **Control**: the time, install without
   restarting, or off); now: `sudo streamincos update`.
-- **Changing the system yourself** (e.g. `apt install`, a new Wi-Fi network): `sudo streamincos protect off`,
-  `sudo reboot`, make the change, then `sudo streamincos protect on` and `sudo reboot`.
+- **Changing the system yourself** (e.g. `apt install`, a new Wi-Fi network): on the bridge, Control →
+  **Protected system: Off** (at the next restart, or right away), make the change, then set it back to **On**. Or on
+  the box: `sudo streamincos protect off`, `sudo reboot`, make the change, then `sudo streamincos protect on` and
+  `sudo reboot`. (Control's "Leave each box as it is" never touches what you set on the box.)
   `streamincos status` shows whether it is protected.
 
 Build the image yourself (Linux, as root; on a PC also `qemu-user-static`):

@@ -210,3 +210,31 @@ def test_apt_timer_left_to_streamincos(tmp_path):
     timer = open(os.path.join(os.path.dirname(TOOL), "streamincos-update.timer")).read()
     assert "OnCalendar=*:0/15" in timer
     assert "--scheduled" in open(os.path.join(os.path.dirname(TOOL), "streamincos-update.service")).read()
+
+
+def test_protection_follows_the_bridges_control(tmp_path):
+    import json
+    root = pretend_pi(tmp_path)
+    data = root / "var/lib/streaminc"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "os-update-day").write_text("2999-01-01")                  # no update now, only the protection check
+    cmd = root / "boot/firmware/cmdline.txt"
+    (data / "os-updates.conf").write_text("mode=restart\ntime=04:00\nprotect=keep\n")
+    run(root, "update", "--scheduled")
+    st = json.loads((data / "os-protect.json").read_text())
+    assert (st["now"], st["next"], st["wanted"]) == ("off", "off", "keep") and "overlayroot" not in cmd.read_text()
+    (data / "os-updates.conf").write_text("mode=off\nprotect=on\nprotect_restart=next\n")
+    out = run(root, "update", "--scheduled")                         # also when updates are off
+    assert "overlayroot=tmpfs" in cmd.read_text() and "reboot" not in out
+    assert json.loads((data / "os-protect.json").read_text())["next"] == "on"
+    run(root, "update", "--scheduled")                                # already on: nothing changes twice
+    assert cmd.read_text().count("overlayroot=") == 1
+    (data / "os-updates.conf").write_text("protect=off\nprotect_restart=now\n")
+    out = run(root, "update", "--scheduled")                         # running unprotected already: no restart needed
+    assert "overlayroot" not in cmd.read_text() and "reboot" not in out
+    (data / "os-updates.conf").write_text("protect=on\nprotect_restart=now\n")
+    out = run(root, "update", "--scheduled")                         # "right away": the box restarts into it
+    assert "overlayroot=tmpfs" in cmd.read_text() and "RUN: systemctl reboot" in out
+    (data / "os-updates.conf").write_text("protect=on; reboot\n")       # anything odd: keep
+    run(root, "update", "--scheduled")
+    assert json.loads((data / "os-protect.json").read_text())["wanted"] == "keep"
