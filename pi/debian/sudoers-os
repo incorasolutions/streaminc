@@ -1,0 +1,2 @@
+# streaminc may start streamincOS's system and security updates from its menu (the script takes no arguments).
+streaminc ALL=(root) NOPASSWD: /usr/lib/streaminc-tv/os-update

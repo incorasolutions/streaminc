@@ -23,7 +23,7 @@ def test_cec_keymap_gives_ordinary_keys():
 
 
 def test_scripts_are_valid_shell():
-    for name in ("cec-setup", "install-update", "postinst", "prerm", "postrm"):
+    for name in ("cec-setup", "install-update", "os-update", "postinst", "prerm", "postrm"):
         subprocess.run(["sh", "-n", os.path.join(D, name)], check=True)
 
 
@@ -39,6 +39,13 @@ def test_update_helper_only_installs_streaminc():
     assert rule == "streaminc ALL=(root) NOPASSWD: /usr/lib/streaminc-tv/install-update, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff"
 
 
+def test_system_update_helper():
+    s = open(os.path.join(D, "os-update")).read()
+    assert '[ "$#" -eq 0 ]' in s and "streamincos update --menu" in s and "reboot" not in s.split("set -eu", 1)[1]
+    rule = open(os.path.join(D, "sudoers-os")).read().strip().splitlines()[-1]
+    assert rule == "streaminc ALL=(root) NOPASSWD: /usr/lib/streaminc-tv/os-update"
+
+
 @pytest.mark.skipif(not shutil.which("dpkg-deb"), reason="needs dpkg-deb")
 def test_package_contents(tmp_path):
     from streaminc_tv import VERSION
@@ -48,13 +55,14 @@ def test_package_contents(tmp_path):
     for f in ("./usr/bin/streaminc-tv", "./usr/lib/streaminc-tv/streaminc_tv/qml/Main.qml", "./usr/lib/streaminc-tv/streaminc_tv/extplayer.py", "./usr/lib/streaminc-tv/streaminc_tv/mpv/movie.conf",
               "./usr/lib/streaminc-tv/streaminc_tv/mpv/live.conf", "./usr/lib/streaminc-tv/streaminc_tv/mpv/streaminc.lua",
               "./usr/lib/systemd/system/streaminc-tv.service", "./usr/share/streaminc-tv/cec-keymap.toml",
-              "./usr/lib/streaminc-tv/install-update", "./etc/sudoers.d/streaminc-tv", "./usr/lib/udev/rules.d/71-streaminc-cec.rules", "./usr/sbin/streamincos",
+              "./usr/lib/streaminc-tv/install-update", "./etc/sudoers.d/streaminc-tv", "./usr/lib/streaminc-tv/os-update", "./etc/sudoers.d/streaminc-tv-os", "./usr/lib/udev/rules.d/71-streaminc-cec.rules", "./usr/sbin/streamincos",
               "./usr/share/plymouth/themes/streaminc/streaminc.plymouth", "./usr/share/plymouth/themes/streaminc/logo.png",
               "./usr/share/icons/streaminc-blank/cursors/default", "./usr/lib/streaminc-tv/cec-follower",
               "./usr/lib/systemd/system/streaminc-cec.service", "./usr/share/icons/streaminc-blank/index.theme"):
         assert f in files, f
     assert "__pycache__" not in files and "tests/" not in files
     assert "-r--r----- root/root" in [l for l in files.splitlines() if "sudoers.d/streaminc-tv" in l][0]
+    assert "-r--r----- root/root" in [l for l in files.splitlines() if "sudoers.d/streaminc-tv-os" in l][0]
     info = subprocess.run(["dpkg-deb", "-f", str(out), "Package", "Version", "Architecture", "Depends"], capture_output=True, text=True, check=True).stdout
     assert "streaminc-tv" in info and VERSION in info and "Architecture: all" in info
     assert "python3-pyside6.qtquick" in info and " mpv," in info and "cage" in info and "java" not in info.lower()

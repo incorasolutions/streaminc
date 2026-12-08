@@ -4,7 +4,8 @@
 #   sudo streamincos setup      make this Pi a streaminc box (safe to run again; every changed file is backed up)
 #   streamincos status          what this box is running
 #   streamincos logs            streaminc's log (last 100 lines)
-#   sudo streamincos update     system + security updates now (they also run by themselves every night)
+#   sudo streamincos update     system + security updates now (they also run by themselves every night;
+#                               the TV box's menu: Update the system)
 #   sudo streamincos restart    restart streaminc on the TV
 #   sudo streamincos protect on|off|status   protected system: nothing can change it while it runs
 #                               (streamincOS image: on; settings live on their own data partition)
@@ -248,22 +249,46 @@ CONF
   esac
 }
 
-update() {  # system + security updates, on the real disk when protected; --nightly restarts by itself if needed
+MENU_STATUS="$DATA/os-update.json"
+
+menu_status() {  # menu_status <state> <message> [installed] [restart]: progress for the TV box (update --menu)
+  [ -n "${MENU:-}" ] || return 0
+  mkdir -p "$DATA"
+  printf '{"state": "%s", "message": "%s", "installed": %s, "restart": %s, "at": %s}\n' \
+    "$1" "$2" "${3:-0}" "${4:-false}" "$(date +%s)" > "$MENU_STATUS.tmp"
+  chmod 644 "$MENU_STATUS.tmp"
+  mv -f "$MENU_STATUS.tmp" "$MENU_STATUS"
+}
+
+update() {  # system + security updates, on the real disk when protected
+  # --nightly: restarts by itself if needed; --menu: started from the TV box's menu, progress in $MENU_STATUS
   need_root update
-  local before after
+  local before after count
+  MENU=""; [ "${1:-}" = "--menu" ] && MENU=1
+  [ -n "$MENU" ] && trap 'menu_status failed "The update stopped. Try again later, or see: sudo journalctl -u streamincos-update-menu"' ERR
+  menu_status running "Looking for updates…"
   before=$(on_disk dpkg-query -W -f='${Package}=${Version}\n' 2>/dev/null | md5sum)
   on_disk env DEBIAN_FRONTEND=noninteractive apt-get update -q
+  count=$(on_disk apt-get -s -q full-upgrade 2>/dev/null | grep -c '^Inst' || true)
+  [ "${count:-0}" = 0 ] || menu_status running "Installing ${count} updates… the box keeps working meanwhile" 0
   on_disk env DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y -q -o Dpkg::Options::=--force-confold
   on_disk apt-get clean
   after=$(on_disk dpkg-query -W -f='${Package}=${Version}\n' 2>/dev/null | md5sum)
   if protected_now; then
-    if [ "$before" = "$after" ]; then echo "Up to date."; return 0; fi
+    if [ "$before" = "$after" ]; then echo "Up to date."; menu_status "done" "Everything is up to date." 0 false; return 0; fi
     echo "Updates installed on the system disk; they are used after a restart."
+    menu_status "done" "${count:-0} updates installed. They are used after a restart." "${count:-0}" true
     [ "${1:-}" = "--nightly" ] && run systemctl reboot || echo "Restart now: sudo reboot"
-  elif [ -f /run/reboot-required ]; then
+  elif [ -f "$ROOT/run/reboot-required" ]; then
+    menu_status "done" "${count:-0} updates installed. One of them needs a restart." "${count:-0}" true
     [ "${1:-}" = "--nightly" ] && run systemctl reboot || echo "An update needs a restart: sudo reboot"
   else
     echo "Up to date."
+    if [ "${count:-0}" -gt 0 ] 2>/dev/null; then
+      menu_status "done" "${count} updates installed. No restart needed." "$count" false
+    else
+      menu_status "done" "Everything is up to date." 0 false
+    fi
   fi
 }
 

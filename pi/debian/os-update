@@ -1,0 +1,14 @@
+#!/bin/sh
+# Starts streamincOS's system and security updates (apt-get update + full-upgrade, on the real system disk when the
+# system is protected) from the TV box's menu. Allowed for the streaminc user through sudo: only this script, no
+# arguments. It runs outside streaminc (its own systemd unit); the progress is in /var/lib/streaminc/os-update.json.
+# It never restarts the box by itself: streaminc asks you.
+set -eu
+[ "$#" -eq 0 ] || exit 2
+UNIT=streamincos-update-menu
+if systemctl is-active --quiet "$UNIT.service" || systemctl is-active --quiet streamincos-update.service; then
+  echo "An update is already running." >&2
+  exit 4
+fi
+systemctl reset-failed "$UNIT.service" 2>/dev/null || true
+systemd-run --unit="$UNIT" --collect --quiet /usr/sbin/streamincos update --menu

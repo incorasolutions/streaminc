@@ -50,7 +50,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0004.os0001"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0005.os0002"
 from contextlib import asynccontextmanager
 
 

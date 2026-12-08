@@ -30,14 +30,16 @@ install -m 644 "$D/cec-keymap.toml" "$R/usr/share/streaminc-tv/cec-keymap.toml"
 install -m 755 "$D/cec-setup" "$R/usr/lib/streaminc-tv/cec-setup"
 install -m 755 "$D/cec-follower" "$R/usr/lib/streaminc-tv/cec-follower"
 install -m 755 "$D/install-update" "$R/usr/lib/streaminc-tv/install-update"
+install -m 755 "$D/os-update" "$R/usr/lib/streaminc-tv/os-update"
 mkdir -p "$R/usr/sbin" "$R/usr/share/plymouth/themes/streaminc"
 python3 "$D/make-blank-cursor.py" "$R/usr/share/icons/streaminc-blank"      # no mouse pointer on the TV
 install -m 644 "$D/plymouth/streaminc.plymouth" "$D/plymouth/streaminc.script" "$D/plymouth/logo.png" "$R/usr/share/plymouth/themes/streaminc/"
 install -m 755 "$D/streamincos" "$R/usr/sbin/streamincos"
 install -m 440 "$D/sudoers" "$R/etc/sudoers.d/streaminc-tv"
+install -m 440 "$D/sudoers-os" "$R/etc/sudoers.d/streaminc-tv-os"   # its own file: an upgrade keeps the old conffile above
 install -m 644 "$HERE/README.md" "$R/usr/share/doc/streaminc-tv/README.md"
 for s in postinst prerm postrm; do install -m 755 "$D/$s" "$R/DEBIAN/$s"; done
-echo /etc/sudoers.d/streaminc-tv > "$R/DEBIAN/conffiles"
+printf "%s\n" /etc/sudoers.d/streaminc-tv /etc/sudoers.d/streaminc-tv-os > "$R/DEBIAN/conffiles"
 
 SIZE=$(du -sk "$R/usr" | cut -f1)
 sed -e "s/@VERSION@/$VERSION/" -e "s/@SIZE@/$SIZE/" "$D/control.in" > "$R/DEBIAN/control"

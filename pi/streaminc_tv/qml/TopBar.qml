@@ -21,7 +21,8 @@ FocusScope {
         Btn { property string key: "youtube"; text: "YouTube"; small: true; visible: !api.profileKids && api.setting("youtubeHidden") !== "1"; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("YouTubePage.qml") }
         Btn { property string key: "settings"; text: "Settings"; small: true; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("SettingsPage.qml") }
     }
-    // The profile on the right is a button: Switch profile, Restart streaminc, Restart / Turn off the box.
+    // The profile on the right is a button: Switch profile, Restart streaminc, Update the system, Restart / Turn off
+    // the box.
     Rectangle {
         id: chip
         anchors { right: parent.right; rightMargin: Theme.edge - 14; verticalCenter: parent.verticalCenter }
@@ -52,7 +53,8 @@ FocusScope {
         readonly property var actions: [
             { key: "profile", label: "Switch profile" },
             { key: "app", label: "Restart streaminc" }
-        ].concat(api.canPower ? [{ key: "reboot", label: "Restart the box" }, { key: "poweroff", label: "Turn off the box" }] : [])
+        ].concat(api.canOsUpdate ? [{ key: "osupdate", label: "Update the system" }] : [])
+         .concat(api.canPower ? [{ key: "reboot", label: "Restart the box" }, { key: "poweroff", label: "Turn off the box" }] : [])
         anchors { right: parent.right; rightMargin: Theme.edge - 14; top: chip.bottom; topMargin: 10 }
         width: 560; height: powerList.contentHeight + 40; radius: 20
         color: Theme.navy850; border.color: Theme.navy600
@@ -77,6 +79,7 @@ FocusScope {
                     var a = power.actions[currentIndex].key
                     if (a === "profile") { bar.closePower(); app.get("/api/profiles", function (p) { app.push("ProfilesPage.qml", { list: p }) }) }
                     else if (a === "app") api.restartApp()
+                    else if (a === "osupdate") { bar.closePower(); app.push("SystemUpdatePage.qml") }
                     else if (power.confirm !== a) power.confirm = a          // reboot / off: OK twice
                     else api.power(a)
                 } else if (Theme.isBack(e.key) || Theme.isMenu(e.key) || e.key === Qt.Key_Left) bar.closePower()

@@ -140,3 +140,23 @@ def test_updates_from_the_bridge_go_to_the_real_disk_when_protected():
     assert "OnCalendar=*-*-* 04:00" in open(os.path.join(units, "streamincos-update.timer")).read()
     fb = open(os.path.join(units, "streamincos-firstboot.service")).read()
     assert "Before=streaminc-tv.service" in fb and "ConditionPathExists=!/var/lib/streaminc/streamincos-firstboot" in fb
+
+
+def test_update_from_the_menu_writes_its_progress(tmp_path):
+    import json
+    root = pretend_pi(tmp_path)
+    out = run(root, "update", "--menu")
+    assert "apt-get update" in out and "apt-get full-upgrade" in out and "systemctl reboot" not in out
+    st = json.loads((root / "var/lib/streaminc/os-update.json").read_text())
+    assert st["state"] == "done" and st["restart"] is False and st["message"] == "Everything is up to date."
+    (root / "run").mkdir()
+    (root / "run/reboot-required").write_text("")
+    run(root, "update", "--menu")
+    st = json.loads((root / "var/lib/streaminc/os-update.json").read_text())
+    assert st["restart"] is True and "needs a restart" in st["message"]
+
+
+def test_nightly_update_writes_no_menu_status(tmp_path):
+    root = pretend_pi(tmp_path)
+    run(root, "update", "--nightly")
+    assert not (root / "var/lib/streaminc/os-update.json").exists()

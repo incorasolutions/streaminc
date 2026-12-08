@@ -38,8 +38,10 @@ of it while a video plays (the way Pi media players play video).
   yt-dlp, which streaminc keeps up to date), **More like this**, **More from this cast & crew**, the studio, the lead
   actor and the director, **Reviews** and the details.
 - **Choose a release** to download (movie: the button; episode: →), this episode or the whole season.
-- **Switch profile, Restart streaminc, Restart / Turn off the box**: the button at the top right (→ past Settings,
-  or Menu).
+- **Switch profile, Restart streaminc, Update the system, Restart / Turn off the box**: the button at the top right
+  (→ past Settings, or Menu). **Update the system** runs `apt-get update` + `full-upgrade` (on the real system disk
+  when it is protected) outside streaminc, shows the progress, and offers "Restart the box now" when an update needs
+  a restart; the streaminc update from the bridge is offered there too.
 
 ## The easy way: flash streamincOS 1.0 (phase 3)
 

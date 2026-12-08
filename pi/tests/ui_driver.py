@@ -40,6 +40,22 @@ from streaminc_tv.app import load  # noqa: E402
 win = load(engine, backend, player)
 nav = win.findChild(QObject, "nav")
 checks = []
+OS_STATUS = os.path.join(OUT, "os-update.json")
+os.environ["STREAMINC_OS_STATUS"] = OS_STATUS
+
+
+def os_status(state, message, restart):
+    with open(OS_STATUS, "w") as f:
+        json.dump({"state": state, "message": message, "installed": 12, "restart": restart, "at": 1765200000}, f)
+
+
+def qml(expr):
+    from PySide6.QtQml import QQmlExpression
+    return QQmlExpression(engine.contextForObject(nav), nav, expr).evaluate()
+
+
+def cur(prop):
+    return nav.property("currentItem").property(prop)
 marks = {}
 
 
@@ -140,7 +156,15 @@ steps = [
                     check("detection status from the bridge", "412 files known" in json.dumps(var(nav.property("currentItem").property("status")) or {}) or
                           (var(nav.property("currentItem").property("status")) or {}).get("known") == 412, var(nav.property("currentItem").property("status"))),
                     shot("03b-intros"), key(Qt.Key_Escape))),
-    (800, lambda: (check("back in settings", page() == "SettingsPage", page()), key(Qt.Key_Up, 3))),
+    (800, lambda: (check("back in settings", page() == "SettingsPage", page()), os_status("done", "12 updates installed. One of them needs a restart.", True),
+                   qml("void app.push('SystemUpdatePage.qml')"))),
+    (1200, lambda: (check("system update page", page() == "SystemUpdatePage", page()),
+                    check("restart offered when an update needs it", bool(cur("restartOffered")), ""),
+                    check("its result shown", "12 updates installed" in cur("messageText"), cur("messageText")),
+                    shot("03c-system-update"), os_status("running", "Installing 3 updates… the box keeps working meanwhile", False))),
+    (2500, lambda: (check("progress followed", "Installing 3 updates" in cur("messageText") and not cur("restartOffered"), cur("messageText")),
+                    key(Qt.Key_Escape))),
+    (800, lambda: (check("back in settings again", page() == "SettingsPage", page()), key(Qt.Key_Up, 3))),
     (0, lambda: key(Qt.Key_Return)),                                                         # Profile: switch
     (800, lambda: (check("switch profile", page() == "ProfilesPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),
     (600, lambda: (shot("04-pin"), key(Qt.Key_1), key(Qt.Key_2), key(Qt.Key_3), key(Qt.Key_4))),   # PIN for Main

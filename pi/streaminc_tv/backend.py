@@ -302,6 +302,35 @@ class Backend(QObject):
         from PySide6.QtCore import QCoreApplication
         QCoreApplication.exit(0)
 
+    # ---------------------------------------------------------------- the system: apt update + upgrade from the menu
+
+    OS_HELPER = "/usr/lib/streaminc-tv/os-update"
+
+    canOsUpdate = Property(bool, lambda s: _on_the_box() and os.path.exists(Backend.OS_HELPER), constant=True)
+
+    @Slot(result=QObject)
+    def osUpdate(self) -> Reply:
+        """Start streamincOS's system and security updates (runs outside streaminc; progress: osUpdateStatus)."""
+        def go():
+            if not (_on_the_box() and os.path.exists(self.OS_HELPER)):
+                raise RuntimeError("System updates are only possible on the streaminc box.")
+            res = subprocess.run(["sudo", "-n", self.OS_HELPER], capture_output=True, text=True, timeout=60)
+            if res.returncode == 4:
+                raise RuntimeError("An update is already running.")
+            if res.returncode != 0:
+                raise RuntimeError("Couldn't start the update: " + (res.stderr.strip() or f"code {res.returncode}"))
+            return {"started": True}
+        return self._run(go)
+
+    @Slot(result=str)
+    def osUpdateStatus(self) -> str:
+        """The last system update's progress / result as JSON ({} when there was none)."""
+        try:
+            with open(os.environ.get("STREAMINC_OS_STATUS", "/var/lib/streaminc/os-update.json"), encoding="utf-8") as f:
+                return json.dumps(json.load(f))
+        except (OSError, ValueError):
+            return "{}"
+
     @Slot(str)
     def power(self, action: str):
         """Restart ("reboot") or turn off ("poweroff") the box: allowed for the streaminc user by sudoers."""

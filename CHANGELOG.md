@@ -24,6 +24,20 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0005 os.0002 (2026-12-08): Update the system from the box's menu
+
+`1.0-v0008.s0008.t0000.m0001.b0005.os0002` — the TV box (streamincOS) only; the bridge and the apps are unchanged.
+
+- **Box menu → Update the system** (the button at the top right, or Menu): runs the system and security updates now
+  — `apt-get update` and `full-upgrade`, on the real system disk when the system is protected — in the background,
+  outside streaminc, so you can keep watching. The page shows the progress ("Installing 12 updates…") and the result.
+- **Restart only if needed**: when an update needs a restart (a new kernel, or a protected system), "Restart the box
+  now" appears with the focus on it — one OK restarts. Nothing restarts by itself from the menu; the nightly 04:00
+  update still restarts on its own only when it has to.
+- The streaminc update from the bridge is offered on the same page when there is one.
+- Safe by design: the box may only start that one helper (`/usr/lib/streaminc-tv/os-update`, no arguments, its own
+  sudoers file so upgrading keeps your existing one); a second update while one runs is refused.
+
 ## 1.0 · v.0008 s.0008 (2026-12-08): intros skipped and Up next on the TV box, the whole library analyzed by itself
 
 `1.0-v0008.s0008.t0000.m0001.b0004.os0001` — the bridge and the TV box; the apps are unchanged (they get the better detection from the bridge).
