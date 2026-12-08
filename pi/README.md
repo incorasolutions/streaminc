@@ -60,8 +60,9 @@ and gone at the next start, so a power cut can't damage it. streaminc's settings
 **data partition** (`/var/lib/streaminc`), which stays writable.
 
 - **Updates**: streaminc updates from the bridge (Settings → Update) are written to the real system disk, then the
-  box restarts. System and security updates run every night at 04:00 the same way (a restart only if something
-  changed); now: `sudo streamincos update`.
+  box restarts. System and security updates run every night the same way, at 04:00 with a restart only if
+  something changed, unless you choose otherwise on the bridge (setup page → **Control**: the time, install without
+  restarting, or off); now: `sudo streamincos update`.
 - **Changing the system yourself** (e.g. `apt install`, a new Wi-Fi network): `sudo streamincos protect off`,
   `sudo reboot`, make the change, then `sudo streamincos protect on` and `sudo reboot`.
   `streamincos status` shows whether it is protected.
@@ -98,8 +99,8 @@ sudo streamincos setup
 
 Safe to run again; every file it changes is backed up next to it (`*.before-streamincos`). It:
 
-- updates the system, and turns on **automatic security updates** from Debian every night (a restart at 04:00 only
-  when an update needs one);
+- updates the system, and turns on **automatic system and security updates** every night (04:00, a restart only
+  when an update needs one; the bridge's **Control** sets the time, or no restart, or off);
 - **quiet boot** like LibreELEC: no rainbow screen, no boot text or cursor; the screen at 1080p and 512 MB video memory;
 - on an SD card, keeps the system log in memory (less wear; on an SSD/NVMe HAT it stays on disk), and turns on the
   Pi's **watchdog** (a hung Pi restarts by itself);
@@ -131,6 +132,11 @@ the TV as **streaminc**, asks the TV to switch to it, and loads its keymap
 turn it on. A USB or Bluetooth remote/keyboard works as well.
 
 ## Good to know
+
+- **Control** (the bridge's setup page): when system updates run and whether the box may restart by itself, how
+  often it retries when the bridge doesn't answer, and how much it keeps (pictures, details). The box picks it up
+  when it connects and every 30 minutes, and reports what it did (connected, updates…) to the bridge's
+  **activity log**.
 
 - **Everything loads instantly**: pictures and information are kept on the box (`/var/lib/streaminc/cache`, on
   streamincOS the data partition): pictures once shown (up to 3 GB, the oldest go first), details for 3 days, and

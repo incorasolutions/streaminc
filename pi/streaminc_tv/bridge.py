@@ -130,6 +130,9 @@ class Bridge:
     def headers(self) -> dict:
         # pictures from the bridge's metadata folder (Emby-style), not the internet (older bridges ignore it)
         h = {"X-Api-Key": self.key, "X-Streaminc-Images": "bridge"}
+        name = getattr(self, "device_name", "")
+        if name:                       # who it is, in the bridge's activity log
+            h["X-Streaminc-Device"] = name.encode("ascii", "ignore").decode()[:60]
         if self.profile:
             h["X-Streaminc-Profile"] = self.profile
         return h

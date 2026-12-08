@@ -125,6 +125,19 @@ class Settings:
     # Automatic intro/credits detection: "on" (default) or "off".
     auto_detect: str = field(default_factory=lambda: _env("AUTO_DETECT", "on"))
 
+    # Control: what the bridge and the TV boxes do by themselves (setup page → Control).
+    cert_years: int = field(default_factory=lambda: int(_env("CERT_YEARS", "10")))
+    cert_renew_days: int = field(default_factory=lambda: int(_env("CERT_RENEW_DAYS", "365")))
+    detect_sweep_hours: int = field(default_factory=lambda: int(_env("DETECT_SWEEP_HOURS", "12")))
+    metadata_scan_time: str = field(default_factory=lambda: _env("METADATA_SCAN_TIME", "03:30"))
+    artfill: str = field(default_factory=lambda: _env("ARTFILL", "on"))
+    app_updates_auto: str = field(default_factory=lambda: _env("APP_UPDATES_AUTO", "on"))
+    box_os_updates: str = field(default_factory=lambda: _env("BOX_OS_UPDATES", "restart"))
+    box_os_update_time: str = field(default_factory=lambda: _env("BOX_OS_UPDATE_TIME", "04:00"))
+    box_retry_seconds: int = field(default_factory=lambda: int(_env("BOX_RETRY_SECONDS", "15")))
+    box_cache_gb: int = field(default_factory=lambda: int(_env("BOX_CACHE_GB", "3")))
+    box_details_days: int = field(default_factory=lambda: int(_env("BOX_DETAILS_DAYS", "3")))
+
     # How long a stream request waits for missing pieces before giving up.
     stream_wait_seconds: int = field(
         default_factory=lambda: int(_env("STREAM_WAIT_SECONDS", "900"))
@@ -193,7 +206,29 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "quality_range": ("QUALITY_RANGE", "str"),
     "audio_language": ("AUDIO_LANGUAGE", "str"),
     "app_updates_repo": ("APP_UPDATES_REPO", "str"),
+    "cert_years": ("CERT_YEARS", "num"),
+    "cert_renew_days": ("CERT_RENEW_DAYS", "num"),
+    "detect_sweep_hours": ("DETECT_SWEEP_HOURS", "num"),
+    "metadata_scan_time": ("METADATA_SCAN_TIME", "time_or_off"),
+    "artfill": ("ARTFILL", "onoff"),
+    "app_updates_auto": ("APP_UPDATES_AUTO", "onoff"),
+    "box_os_updates": ("BOX_OS_UPDATES", "choice"),
+    "box_os_update_time": ("BOX_OS_UPDATE_TIME", "time"),
+    "box_retry_seconds": ("BOX_RETRY_SECONDS", "num"),
+    "box_cache_gb": ("BOX_CACHE_GB", "num"),
+    "box_details_days": ("BOX_DETAILS_DAYS", "num"),
 }
+
+# Control numbers: name -> (default, lowest, highest, what it is)
+LIMITS: dict[str, tuple[int, int, int, str]] = {
+    "cert_years": (10, 1, 10, "Certificate lifetime (years)"),
+    "cert_renew_days": (365, 7, 1825, "Renew before the end (days)"),
+    "detect_sweep_hours": (12, 0, 168, "Intro/credits library pass (hours, 0 = off)"),
+    "box_retry_seconds": (15, 5, 600, "TV box: retry every (seconds)"),
+    "box_cache_gb": (3, 1, 100, "TV box: picture cache (GB)"),
+    "box_details_days": (3, 1, 60, "TV box: keep details (days)"),
+}
+CHOICES: dict[str, tuple[str, ...]] = {"box_os_updates": ("restart", "install", "off")}
 
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/config/settings.json")
 
@@ -232,6 +267,27 @@ def apply(s: "Settings", values: dict) -> None:
                 raise ValueError("Remote port must be a number between 1 and 65535")
         elif kind == "int":
             v = int(v or 900)
+        elif kind == "num":
+            default, lo, hi, label = LIMITS[name]
+            try:
+                v = int(v) if v != "" else default
+            except ValueError:
+                raise ValueError(f"{label}: a whole number") from None
+            if not lo <= v <= hi:
+                raise ValueError(f"{label}: between {lo} and {hi}")
+        elif kind in ("time", "time_or_off"):
+            v = v.lower() or ("04:00" if kind == "time" else "03:30")
+            if not (kind == "time_or_off" and v == "off"):
+                h, _, m = v.partition(":")
+                if not (h.isdigit() and m.isdigit() and int(h) < 24 and int(m) < 60 and len(m) == 2):
+                    raise ValueError(f"{name.replace('_', ' ')}: a time like 04:00" + (" or off" if kind == "time_or_off" else ""))
+                v = f"{int(h):02d}:{m}"
+        elif kind == "onoff":
+            v = "off" if v.lower() in ("off", "false", "0", "no") else "on"
+        elif kind == "choice":
+            v = v.lower() or CHOICES[name][0]
+            if v not in CHOICES[name]:
+                raise ValueError(f"{name.replace('_', ' ')}: one of {', '.join(CHOICES[name])}")
         elif kind == "mappings":
             v = _parse_mappings(v)
         clean[name] = v
@@ -239,7 +295,8 @@ def apply(s: "Settings", values: dict) -> None:
         setattr(s, name, v)
 
 
-def load(path: str = CONFIG_FILE) -> "Settings":
+def load(path: str | None = None) -> "Settings":
+    path = path or CONFIG_FILE
     s = Settings()
     if os.path.isfile(path):
         with open(path) as f:
@@ -247,7 +304,8 @@ def load(path: str = CONFIG_FILE) -> "Settings":
     return s
 
 
-def save(s: "Settings", path: str = CONFIG_FILE) -> None:
+def save(s: "Settings", path: str | None = None) -> None:
+    path = path or CONFIG_FILE   # read now: tests (and a changed CONFIG_FILE) use their own file
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:

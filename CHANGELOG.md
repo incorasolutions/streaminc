@@ -24,6 +24,38 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0007 os.0004 (2026-12-08): Control and the activity log
+
+`1.0-v0008.s0008.t0000.m0001.b0007.os0004` — the bridge and the TV box (streamincOS); the apps are unchanged.
+
+**Control** (setup page): what the bridge and the TV boxes do by themselves, in one place. It applies after
+Save settings, without a restart.
+- **Certificates**: the lifetime of new certificates (1–10 years, 10 by default) and how long before its end the
+  bridge renews its own certificate (365 days).
+- **Bridge**:
+  - how often the intro/credits pass checks the whole library (12 hours; 0 = off);
+  - the daily library scan time (03:30, or off);
+  - filling missing posters and plots from TMDB (on/off);
+  - the 6-hourly GitHub check for new apps (on/off; **Check** still works by hand).
+- **TV boxes**:
+  - system and security updates: install and restart when needed (default), install without ever restarting by
+    itself (the box's menu offers the restart), or off (only from the box's menu);
+  - the time, 04:00 by default; a box that was off then still updates within 3 hours;
+  - how often the box retries when the bridge doesn't answer (15 s);
+  - pictures kept on the box (3 GB) and details (3 days).
+  - Boxes pick the settings up when they connect and every 30 minutes.
+  - The updates now run from streamincOS's own timer on every box, protected or not, instead of apt's nightly
+    one. A box set up before this is switched over when this version installs.
+
+**Activity log** (under Control), newest first, filtered by source, kind or level:
+- **Bridge**: starts, certificate renewals, certificates signed from a request, devices paired / revoked /
+  restored, users revoked / restored, settings saved (names only for keys and passwords), intro/credits passes,
+  library scans, app update checks.
+- **TV boxes**: started and connected (secure or not, the address, and how many tries failed first, with the last
+  error), and every system update's result (from the menu or scheduled).
+- Kept in `/config/activity.jsonl` (the newest 5000 entries), never anything secret.
+- API (bridge key): `GET /api/log`; devices report with `POST /api/log`.
+
 ## 1.0 · b.0006 os.0003 (2026-12-08): The box reconnects by itself after a restart; certificates you control
 
 `1.0-v0008.s0008.t0000.m0001.b0006.os0003` — the bridge and the TV box (streamincOS); the apps are unchanged.

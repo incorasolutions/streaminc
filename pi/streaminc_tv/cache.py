@@ -94,8 +94,10 @@ class Cache:
         except OSError:
             pass
 
-    def prune(self, limit: int = IMG_LIMIT) -> int:
-        """Keep the pictures under the limit: the oldest (least recently saved) go first. Returns how many went."""
+    def prune(self, limit: int | None = None) -> int:
+        """Keep the pictures under the limit (the bridge's Control: TV box picture cache): the oldest (least
+        recently saved) go first. Returns how many went."""
+        limit = IMG_LIMIT if limit is None else limit
         try:
             files = [os.path.join(self.img_dir, n) for n in os.listdir(self.img_dir) if not n.endswith(".part")]
             stats = sorted(((os.stat(f).st_mtime, os.stat(f).st_size, f) for f in files))

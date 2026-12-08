@@ -96,9 +96,10 @@ setup() {
   say "Security updates by themselves"
   mkdir -p "$ROOT/etc/apt/apt.conf.d"
   cat > "$ROOT/etc/apt/apt.conf.d/52streamincos-unattended" <<'CONF'
-// streamincOS: Debian's security and stable updates every night; reboot at 04:00 only when an update needs it.
-APT::Periodic::Update-Package-Lists "1";
-APT::Periodic::Unattended-Upgrade "1";
+// streamincOS: system and security updates run from "streamincos update --scheduled" (streamincos-update.timer),
+// at the time and in the way chosen on the bridge (setup page → Control); not by apt's own timer.
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Unattended-Upgrade "0";
 APT::Periodic::AutocleanInterval "7";
 Unattended-Upgrade::Origins-Pattern {
         "origin=Debian,codename=${distro_codename},label=Debian";
@@ -111,7 +112,8 @@ Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "04:00";
 Unattended-Upgrade::Remove-Unused-Dependencies "true";
 CONF
-  ok "every night; a reboot at 04:00 only when an update needs one"
+  run systemctl enable streamincos-update.timer
+  ok "every night at 04:00, a restart only when an update needs one (change it on the bridge: Control)"
   run systemctl enable streamincos-clock.service streamincos-clock-save.timer
   ok "the box keeps its last known time across restarts (no clock battery on a Pi)"
 
@@ -225,21 +227,19 @@ protect() {
       fi
       mkdir -p "$ROOT/etc/apt/apt.conf.d"
       cat > "$ROOT/etc/apt/apt.conf.d/53streamincos-protected" <<'CONF'
-// streamincOS protected system: updates go to the real disk with "streamincos update" (every night at 04:00).
+// streamincOS protected system: updates go to the real disk with "streamincos update" (the bridge's Control: when).
 APT::Periodic::Update-Package-Lists "0";
 APT::Periodic::Unattended-Upgrade "0";
 CONF
       run systemctl enable streamincos-update.timer
-      ok "protected from the next start (updates: every night at 04:00, then a restart only if something changed)" ;;
+      ok "protected from the next start (updates on the real disk, when the bridge's Control says)" ;;
     off)
       need_root "protect off"
       sed -i 's/overlayroot=tmpfs[^ ]* //' "$f"
       if protected_now; then
         on_disk rm -f /etc/apt/apt.conf.d/53streamincos-protected
-        on_disk systemctl disable streamincos-update.timer
       else
         rm -f "$ROOT/etc/apt/apt.conf.d/53streamincos-protected"
-        run systemctl disable streamincos-update.timer
       fi
       ok "not protected from the next start: sudo reboot (turn it back on with: sudo streamincos protect on)" ;;
     status)
@@ -253,7 +253,17 @@ CONF
 
 MENU_STATUS="$DATA/os-update.json"
 
+LAST_STATUS="$DATA/os-update-last.json"   # the last finished update (menu or scheduled), for the bridge's activity log
+CONTROL="$DATA/os-updates.conf"           # written by streaminc from the bridge's Control: mode=… and time=HH:MM
+
 menu_status() {  # menu_status <state> <message> [installed] [restart]: progress for the TV box (update --menu)
+  if [ "$1" != running ]; then
+    mkdir -p "$DATA"
+    printf '{"state": "%s", "message": "%s", "installed": %s, "restart": %s, "at": %s, "how": "%s"}\n' \
+      "$1" "$2" "${3:-0}" "${4:-false}" "$(date +%s)" "${HOW:-by hand}" > "$LAST_STATUS.tmp"
+    chmod 644 "$LAST_STATUS.tmp"
+    mv -f "$LAST_STATUS.tmp" "$LAST_STATUS"
+  fi
   [ -n "${MENU:-}" ] || return 0
   mkdir -p "$DATA"
   printf '{"state": "%s", "message": "%s", "installed": %s, "restart": %s, "at": %s}\n' \
@@ -266,8 +276,9 @@ update() {  # system + security updates, on the real disk when protected
   # --nightly: restarts by itself if needed; --menu: started from the TV box's menu, progress in $MENU_STATUS
   need_root update
   local before after count
-  MENU=""; [ "${1:-}" = "--menu" ] && MENU=1
-  [ -n "$MENU" ] && trap 'menu_status failed "The update stopped. Try again later, or see: sudo journalctl -u streamincos-update-menu"' ERR
+  MENU=""; [ "${1:-}" = "--menu" ] && MENU=1 && HOW="from the menu"
+  [ "${1:-}" = "--scheduled" ] && { scheduled; return; }
+  { [ -n "$MENU" ] || [ "${HOW:-}" = scheduled ]; } && trap 'menu_status failed "The update stopped. Try again later, or see: sudo journalctl -u streamincos-update-menu"' ERR
   menu_status running "Looking for updates…"
   before=$(on_disk dpkg-query -W -f='${Package}=${Version}\n' 2>/dev/null | md5sum)
   on_disk env DEBIAN_FRONTEND=noninteractive apt-get update -q
@@ -292,6 +303,29 @@ update() {  # system + security updates, on the real disk when protected
       menu_status "done" "Everything is up to date." 0 false
     fi
   fi
+}
+
+control_value() {  # control_value <key> <allowed pattern> <default>: one line of $CONTROL, checked strictly
+  local v=""
+  [ -f "$CONTROL" ] && v=$(grep -E "^$1=($2)\$" "$CONTROL" 2>/dev/null | tail -1 | cut -d= -f2)
+  echo "${v:-$3}"
+}
+
+scheduled() {  # streamincos-update.timer, every 15 minutes: once a day, at the bridge's chosen time (Control)
+  local mode at today now_m at_m late
+  mode=$(control_value mode 'restart|install|off' restart)
+  at=$(control_value time '([01][0-9]|2[0-3]):[0-5][0-9]' 04:00)
+  [ "$mode" = off ] && { echo "Scheduled updates are off (bridge → Control)."; return 0; }
+  today=$(date +%F)
+  [ "$(cat "$DATA/os-update-day" 2>/dev/null || true)" = "$today" ] && return 0
+  now_m=$(( 10#$(date +%H) * 60 + 10#$(date +%M) ))
+  at_m=$(( 10#${at%:*} * 60 + 10#${at#*:} ))
+  late=$(( (now_m - at_m + 1440) % 1440 ))
+  [ "$late" -lt 180 ] || return 0           # from the chosen time until 3 hours later (the box may be off then)
+  mkdir -p "$DATA"
+  echo "$today" > "$DATA/os-update-day"
+  HOW="scheduled"
+  if [ "$mode" = restart ]; then update --nightly; else update; fi
 }
 
 clock() {  # a Pi has no clock battery: keep the last known time on the data partition (like fake-hwclock, which

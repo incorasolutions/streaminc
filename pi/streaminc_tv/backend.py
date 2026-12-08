@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -73,6 +74,13 @@ class Backend(QObject):
         self._live: set[Reply] = set()
         self._deliver.connect(self._on_deliver, Qt.QueuedConnection)
         self._health: dict = {}
+        bridge.device_name = self.device
+        self._fails = 0                    # connection tries that failed since the last success (activity log)
+        self._fail_since = 0.0
+        self._last_error = ""
+        self._connected_once = False
+        self._watching = False
+        self._apply_control(bridge.store.get("control") or {}, save=False)
 
     # ---------------------------------------------------------------- background calls
 
@@ -148,12 +156,24 @@ class Backend(QObject):
 
     def _remember(self, h: dict) -> dict:
         self._health = h
+        fails, since, err = self._fails, self._fail_since, self._last_error
+        self._fails, self._fail_since, self._last_error = 0, 0.0, ""
+        self.pool.submit(self._after_connect, fails, since, err)
         self.stateChanged.emit()
         return {**h, "route": self.bridge.route, "secureError": self.bridge.secure_error}
 
     @Slot(result=QObject)
     def connectBridge(self) -> Reply:
-        return self._run(lambda: self._remember(self.bridge.connect(self.device)))
+        def go():
+            try:
+                h = self.bridge.connect(self.device)
+            except Exception as e:
+                self._fails += 1
+                self._fail_since = self._fail_since or time.time()
+                self._last_error = str(e)[:160]
+                raise
+            return self._remember(h)
+        return self._run(go)
 
     @Slot(str, str, result=QObject)
     def pair(self, address: str, key: str) -> Reply:
@@ -188,6 +208,91 @@ class Backend(QObject):
     version = Property(str, lambda s: VERSION, constant=True)
     deviceName = Property(str, lambda s: s.device, constant=True)
     bridgeAddress = Property(str, lambda s: s.bridge.address, notify=stateChanged)
+
+    # ---------------------------------------------------------------- Control (set on the bridge) + activity log
+
+    def _apply_control(self, c: dict, save: bool = True) -> None:
+        """What the bridge's setup page (Control) says this box does by itself."""
+        if not isinstance(c, dict):
+            return
+        if save and c != self.bridge.store.get("control"):
+            self.bridge.store.set(control=c)
+
+        def num(key, default, lo, hi):
+            try:
+                return max(lo, min(hi, int(c.get(key, default))))
+            except (TypeError, ValueError):
+                return default
+        cache_mod.IMG_LIMIT = num("cacheGb", 3, 1, 100) * 1024 ** 3
+        cache_mod.META_MAX_AGE = num("detailsDays", 3, 1, 60) * 86400
+        self._retry = num("retrySeconds", 15, 5, 600)
+        # system updates: streamincos reads this file (strictly: mode=restart|install|off, time=HH:MM)
+        mode = c.get("osUpdates") if c.get("osUpdates") in ("restart", "install", "off") else None
+        at = c.get("osUpdateTime") if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(c.get("osUpdateTime", ""))) else None
+        if save and mode and at:
+            text = f"mode={mode}\ntime={at}\n"
+            p = os.path.join(os.path.dirname(self.bridge.store.path), "os-updates.conf")
+            try:
+                with open(p, encoding="utf-8") as f:
+                    same = f.read() == text
+            except OSError:
+                same = False
+            if not same:
+                try:
+                    with open(p + ".tmp", "w", encoding="utf-8") as f:
+                        f.write(text)
+                    os.chmod(p + ".tmp", 0o644)
+                    os.replace(p + ".tmp", p)
+                except OSError:
+                    pass
+
+    retrySeconds = Property(int, lambda s: s._retry, notify=stateChanged)
+
+    def _report(self, kind: str, text: str, level: str = "info") -> None:
+        """Tell the bridge what the box did by itself (the owner's activity log). Never fails."""
+        try:
+            self.bridge.call("POST", "/api/log", json={"kind": kind, "text": text, "level": level}, timeout=15)
+        except Exception:  # noqa: BLE001 — an older bridge, or away: nothing to do
+            pass
+
+    def _os_update_report(self) -> None:
+        p = os.path.join(os.path.dirname(self.bridge.store.path), "os-update-last.json")
+        try:
+            with open(p, encoding="utf-8") as f:
+                last = json.load(f)
+        except (OSError, ValueError):
+            return
+        at = int(last.get("at") or 0)
+        if at and at > int(self.bridge.store.get("osReportedAt") or 0):
+            self._report("updates", f"System update ({last.get('how', '')}): {last.get('message', '')}",
+                         "warning" if last.get("state") == "failed" else "info")
+            self.bridge.store.set(osReportedAt=at)
+
+    def _after_connect(self, fails: int, since: float, err: str) -> None:
+        try:
+            self._apply_control(self.bridge.call("GET", "/api/box/control", timeout=15))
+        except Exception:  # noqa: BLE001 — an older bridge: the box keeps its own defaults
+            pass
+        where = f"{self.bridge.route}, {self.bridge.address}"
+        text = (f"Connected ({where})" if self._connected_once else f"Box started ({VERSION}), connected ({where})")
+        if fails:
+            text += f" after {fails} failed tries in {int(time.time() - since)} s (last: {err})"
+        self._connected_once = True
+        self._report("connection", text, "warning" if fails >= 5 else "info")
+        self._os_update_report()
+        if not self._watching:          # then every 30 minutes: Control changes and system update results
+            self._watching = True
+
+            def loop():
+                while True:
+                    time.sleep(1800)
+                    try:
+                        self._apply_control(self.bridge.call("GET", "/api/box/control", timeout=15))
+                        self.stateChanged.emit()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self._os_update_report()
+            threading.Thread(target=loop, daemon=True).start()
 
     # ---------------------------------------------------------------- profiles
 

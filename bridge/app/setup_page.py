@@ -40,7 +40,7 @@ button.primary:hover{background:var(--accent);color:#060c1c}
 .check input{width:auto}
 #users a{color:var(--accent);word-break:break-all}
 #users select{width:auto;min-width:140px;margin:6px 14px 6px 0;padding:6px 10px}
-#users h3{margin:18px 0 6px}
+#users h3,#control h3,section h3{margin:18px 0 6px}
 .secret{position:relative}.secret button{position:absolute;right:6px;top:5px;padding:4px 10px;font-size:12px}
 table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
 td{padding:6px 8px;border-top:1px solid var(--line);vertical-align:top;word-break:break-all}
@@ -53,7 +53,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0006 os.0003</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0007 os.0004</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -380,6 +380,49 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
     <div id="safety"></div>
   </section>
 
+  <section id="control">
+    <h2>Control <span class="badge" id="b-control">yours</span></h2>
+    <p class="hint">What the bridge and the TV boxes do by themselves. Everything they did is in the <b>activity
+      log</b> below. Changes apply after <b>Save settings</b>, without a restart; TV boxes pick them up when they
+      connect and every 30 minutes.</p>
+    <h3>Certificates (the bridge's own authority, all local)</h3>
+    <div class="grid">
+      <div><label>Lifetime of new certificates (years, 1–10)</label><input name="cert_years" type="number" min="1" max="10"></div>
+      <div><label>Renew the bridge's certificate this long before its end (days)</label><input name="cert_renew_days" type="number" min="7" max="1825"></div>
+    </div>
+    <p class="hint">Applies to certificates made from now on (paired devices, the bridge's own, signed requests);
+      existing ones keep their dates. Devices stay paired until you revoke them, whatever their end date.</p>
+    <h3>Bridge</h3>
+    <div class="grid">
+      <div><label>Intro/credits: check the whole library every (hours, 0 = off)</label><input name="detect_sweep_hours" type="number" min="0" max="168"></div>
+      <div><label>Library scan (pictures and details) every day at (HH:MM, or off)</label><input name="metadata_scan_time" placeholder="03:30"></div>
+      <div><label>Fill missing posters and plots from TMDB</label><select name="artfill"><option value="on">On</option><option value="off">Off</option></select></div>
+      <div><label>Check GitHub for new apps every 6 hours</label><select name="app_updates_auto"><option value="on">On</option><option value="off">Off (only when you press Check)</option></select></div>
+    </div>
+    <h3>TV boxes (streamincOS)</h3>
+    <div class="grid">
+      <div><label>System and security updates</label><select name="box_os_updates">
+        <option value="restart">Install, restart by itself when an update needs it</option>
+        <option value="install">Install, never restart by itself (the box's menu offers it)</option>
+        <option value="off">Off (only from the box's menu: Update the system)</option></select></div>
+      <div><label>Every day at (HH:MM, box time; up to 3 hours later if the box was off)</label><input name="box_os_update_time" placeholder="04:00"></div>
+      <div><label>Can't reach the bridge: try again every (seconds)</label><input name="box_retry_seconds" type="number" min="5" max="600"></div>
+      <div><label>Pictures kept on the box (GB)</label><input name="box_cache_gb" type="number" min="1" max="100"></div>
+      <div><label>Details kept on the box (days)</label><input name="box_details_days" type="number" min="1" max="60"></div>
+    </div>
+    <h3>Activity log</h3>
+    <div class="row">
+      <select id="act-source" style="width:auto" onchange="activityLoad()"><option value="">Everything</option></select>
+      <select id="act-kind" style="width:auto" onchange="activityLoad()"><option value="">All kinds</option>
+        <option>bridge</option><option>certificates</option><option>devices</option><option>users</option>
+        <option>settings</option><option>detection</option><option>metadata</option><option>updates</option>
+        <option>connection</option></select>
+      <select id="act-level" style="width:auto" onchange="activityLoad()"><option value="">Any level</option><option value="warning">Warnings</option><option value="error">Errors</option></select>
+      <button type="button" onclick="activityLoad()">Refresh</button><span class="msg" id="m-act"></span>
+    </div>
+    <div id="activity" style="max-height:480px;overflow:auto"></div>
+  </section>
+
   <section>
     <h2>Playback log</h2>
     <p class="hint">If a movie stops early, press this right after: it shows what the bridge sent (the file, its size,
@@ -462,6 +505,8 @@ async function load(){
     if (v.music_url) test("music", true);
     if (v.music_api_key) test("aurral", true);
     if (v.remote_host) remoteCheck();
+    for (const n of ["artfill", "app_updates_auto", "box_os_updates"]) F().elements[n].value = v[n];
+    activityLoad();
   } catch(e) { $("#m-save").innerHTML = `<span class="bad">${e.message}</span>`; }
 }
 async function test(svc, quiet){
@@ -484,6 +529,7 @@ async function save(){
     const v = values(); await api("POST", "/api/config", v);
     if (v.api_key !== key){ key = v.api_key; try { localStorage.setItem("bridgeKey", key); } catch(e) {} }
     m.innerHTML = `<span class="ok">✓ Saved. Active immediately, no restart needed.</span>`;
+    activityLoad();
     pathcheck(); safety();
   } catch(e){ m.innerHTML = `<span class="bad">✗ ${e.message}</span>`; }
 }
@@ -618,6 +664,22 @@ async function signCsr(){
     m.innerHTML = `<span class="ok">✓ Signed: ${esc(file)} downloaded (certificate + CA), until ${new Date(r.expires * 1000).toLocaleDateString()}</span>`;
     $("#csr-pem").value = ""; devices();
   } catch(e){ m.innerHTML = `<span class="bad">✗ ${esc(e.message)}</span>`; }
+}
+async function activityLoad(){
+  const m = $("#m-act");
+  try {
+    const q = new URLSearchParams({source: $("#act-source").value, kind: $("#act-kind").value, level: $("#act-level").value});
+    const r = await api("GET", "/api/log?" + q);
+    const sel = $("#act-source"), cur = sel.value;
+    sel.innerHTML = `<option value="">Everything</option>` + r.sources.map(x => `<option>${esc(x)}</option>`).join("");
+    sel.value = cur;
+    m.textContent = r.items.length ? `${r.items.length} shown, newest first` : "";
+    $("#activity").innerHTML = r.items.length ? `<table>` + r.items.map(e => `<tr>
+        <td style="white-space:nowrap">${new Date(e.at * 1000).toLocaleString()}</td>
+        <td>${e.level === "info" ? "" : `<span class="bad">${e.level === "error" ? "✗" : "!"}</span>`}</td>
+        <td><b>${esc(e.source)}</b> · ${esc(e.kind)}<br>${esc(e.text)}</td></tr>`).join("") + `</table>`
+      : `<p class="hint">Nothing yet.</p>`;
+  } catch(e){ m.innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
 }
 async function setDevice(serial, revoked){ try { await api("PUT", "/api/devices/" + serial, {revoked}); devices(); } catch(e){ alert(e.message); } }
 async function remoteCheck(){

@@ -43,6 +43,7 @@ from . import watch as watch_mod
 from . import appupdates
 from . import metastore
 from . import artfill
+from . import activity as actlog
 from . import burn as burn_mod
 from .prowlarr import Prowlarr, ProwlarrError
 from .deluge import Deluge, DelugeError
@@ -50,12 +51,13 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0006.os0003"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0007.os0004"
 from contextlib import asynccontextmanager
 
 
 @asynccontextmanager
 async def _lifespan(_app):
+    actlog.log("bridge", "bridge", f"Bridge started ({VERSION})")
     await _start_detection()  # defined further down
     await _start_gate()       # secure connection (TLS gate), defined further down
     duck_task = asyncio.create_task(_duckdns_loop())
@@ -1285,12 +1287,19 @@ async def _detect_sweep_loop() -> None:
     Intros and credits are then known for everything before anyone presses play."""
     await asyncio.sleep(300)
     while True:
-        try:
-            if _detect_on():
-                await _detect_sweep()
-        except Exception as e:  # noqa: BLE001
-            detect.log.info("library sweep skipped: %s", e)
-        await asyncio.sleep(12 * 3600)
+        hours = settings.detect_sweep_hours
+        if hours and _detect_on():
+            try:
+                n = await _detect_sweep()
+                actlog.log("bridge", "detection", f"Intro/credits library pass: {n} seasons/movies queued"
+                             if n else "Intro/credits library pass: everything already known")
+            except Exception as e:  # noqa: BLE001
+                actlog.log("bridge", "detection", f"Intro/credits library pass skipped: {e}", "warning")
+        # (Control: 0 = off; checked again every hour, so a change applies without a restart)
+        slept = 0
+        while slept < max(hours, 1) * 3600 and settings.detect_sweep_hours == hours:
+            await asyncio.sleep(600)
+            slept += 600
 
 
 async def _start_detection() -> None:
@@ -1741,11 +1750,31 @@ async def _metadata_loop() -> None:
     if _metastore() is None:
         return
     await asyncio.sleep(60)
+    first = True
     while True:
-        await _scan_library()
-        now = time.localtime()
-        wait = ((3 - now.tm_hour) % 24) * 3600 + (30 - now.tm_min) * 60
-        await asyncio.sleep(wait if wait > 3600 else wait + 86400)
+        when = settings.metadata_scan_time
+        if when != "off":
+            await _scan_library()
+            st = metastore.store
+            if st is not None:
+                actlog.log("bridge", "metadata", f"Library scan: {st.scan['done']} of {st.scan['total']} titles"
+                             + (f" ({st.scan['error']})" if st.scan.get("error") else ""),
+                             "warning" if st.scan.get("error") else "info")
+        elif first:
+            actlog.log("bridge", "metadata", "Library scan is off (Control)")
+        first = False
+        # wait for the next scan time (Control), looking again every 10 minutes so a change applies at once
+        while True:
+            await asyncio.sleep(600)
+            t = settings.metadata_scan_time
+            if t != when:
+                when = t
+            if t == "off":
+                continue
+            h, m = map(int, t.split(":"))
+            now = time.localtime()
+            if (now.tm_hour, now.tm_min // 10) == (h, m // 10):
+                break
 
 
 # --------------------------------------------------------------------------- music (Subsonic: aurral, Navidrome…)
@@ -2829,7 +2858,9 @@ def authority() -> tls_mod.Authority:
     global _authority
     folder = _os_path.join(_os_path.dirname(cfg.CONFIG_FILE) or ".", "tls")
     if _authority is None or _authority.folder != folder:
-        _authority = tls_mod.Authority(folder)
+        _authority = tls_mod.Authority(folder, settings.cert_years * 365, settings.cert_renew_days)
+    _authority.cert_days = settings.cert_years * 365
+    _authority.renew_days = settings.cert_renew_days
     return _authority
 
 
@@ -2848,10 +2879,12 @@ async def _cert_loop() -> None:
     while True:
         await asyncio.sleep(86400)
         try:
-            if await asyncio.to_thread(authority().renew_if_due):
+            done = await asyncio.to_thread(authority().renew_if_due)
+            if done:
                 await _gate_reload()
+                actlog.log("bridge", "certificates", "Renewed by itself: " + " and ".join(done))
         except Exception as e:  # noqa: BLE001
-            print(f"certificate renewal skipped: {e}", flush=True)
+            actlog.log("bridge", "certificates", f"Certificate renewal skipped: {e}", "warning")
 
 
 async def _gate_reload() -> None:
@@ -2918,6 +2951,7 @@ async def device_enroll(body: EnrollBody, request: Request):
                                       u["id"] if u else "owner")
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    actlog.log("bridge", "devices", f"Device paired: {rec['name']}" + (f" ({u['name']})" if u else " (owner)"))
     return {**rec, "port": TLS_PORT}
 
 
@@ -2937,6 +2971,7 @@ async def device_update(serial: str, changes: dict[str, Any]):
     except KeyError:
         raise HTTPException(404, "No such device")
     await _gate_reload()
+    actlog.log("bridge", "devices", f"{'Revoked' if d['revoked'] else 'Restored'}: {d['name']}")
     return d
 
 
@@ -2956,6 +2991,8 @@ async def certificate_sign(body: CsrBody):
         rec = await asyncio.to_thread(authority().sign_csr, body.csr, body.kind, body.name, body.days, body.hosts)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    actlog.log("bridge", "certificates", f"Signed a {rec['kind']} certificate from a request: {rec['name']}"
+                 + (f" ({', '.join(rec['names'])})" if rec["names"] else ""))
     return rec
 
 
@@ -2964,6 +3001,42 @@ async def certificate_ca():
     """The bridge's CA certificate (to trust its certificates elsewhere)."""
     return Response(authority().ca_pem(), media_type="application/x-pem-file",
                     headers={"Content-Disposition": 'attachment; filename="streaminc-ca.pem"'})
+
+
+# --------------------------------------------------------------------------- Control + activity log
+
+CONTROL = ("cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
+           "box_os_updates", "box_os_update_time", "box_retry_seconds", "box_cache_gb", "box_details_days")
+
+
+@app.get("/api/box/control", dependencies=auth)
+async def box_control():
+    """What the TV boxes do by themselves (set in the setup page → Control); boxes fetch it when they connect."""
+    return {"osUpdates": settings.box_os_updates, "osUpdateTime": settings.box_os_update_time,
+            "retrySeconds": settings.box_retry_seconds, "cacheGb": settings.box_cache_gb,
+            "detailsDays": settings.box_details_days}
+
+
+class ActivityBody(BaseModel):
+    kind: str
+    text: str
+    level: str = "info"
+
+
+@app.post("/api/log", dependencies=auth)
+async def activity_add(body: ActivityBody, request: Request):
+    """A device reports what it did by itself (the TV box: connected, system updated…), for the owner's log."""
+    u = _user(request)
+    dev = (request.headers.get("x-streaminc-device") or request.headers.get("user-agent") or "device")[:40]
+    who = f"{dev} ({u['name']})" if u else dev
+    actlog.log(who, body.kind, body.text, body.level if body.level in ("info", "warning", "error") else "info")
+    return {"ok": True}
+
+
+@app.get("/api/log", dependencies=owner)
+async def activity_list(limit: int = 300, source: str = "", kind: str = "", level: str = ""):
+    items = await asyncio.to_thread(actlog.recent, max(1, min(limit, 5000)), source, kind, level)
+    return {"items": items, "sources": await asyncio.to_thread(actlog.sources)}
 
 
 @app.get("/api/secure", dependencies=auth)
@@ -2980,8 +3053,15 @@ def _apps_cache() -> str:
 async def _app_updates_loop() -> None:
     """Every 6 hours: newer apps from GitHub Releases, so devices update even when the bridge wasn't."""
     await asyncio.sleep(60)
+    last = None
     while True:
-        await appupdates.check_github(settings.app_updates_repo, _apps_cache())
+        if settings.app_updates_auto != "off":
+            await appupdates.check_github(settings.app_updates_repo, _apps_cache())
+            st = appupdates.status
+            msg = f"App updates check: {st.get('message')}" + (f" ({st['release']})" if st.get("release") else "")
+            if msg != last:          # only when something changed, not every 6 hours
+                actlog.log("bridge", "updates", msg, "warning" if st.get("ok") is False else "info")
+                last = msg
         await asyncio.sleep(6 * 3600)
 
 
@@ -3251,6 +3331,8 @@ async def user_update(user_id: str, changes: dict[str, Any]):
     if "revoked" in changes:  # a revoked user's devices lose their secure connection too (and get it back)
         if await asyncio.to_thread(authority().revoke_owner, user_id, bool(changes["revoked"])):
             await _gate_reload()
+        actlog.log("bridge", "users", f"User {'revoked' if changes['revoked'] else 'restored'}: "
+                     f"{out.get('name', user_id) if isinstance(out, dict) else user_id}")
     return out
 
 
@@ -3299,6 +3381,7 @@ async def get_config():
 @app.post("/api/config", dependencies=owner)
 async def save_config(values: dict[str, Any]):
     old_host = settings.remote_host
+    before = cfg.export(settings)
     try:
         cfg.apply(settings, values)
     except ValueError as e:
@@ -3316,6 +3399,12 @@ async def save_config(values: dict[str, Any]):
             500, f"Could not write {cfg.CONFIG_FILE}: {e}. Mount a writable folder at /config."
         ) from e
     rebuild_clients()
+    after = cfg.export(settings)
+    changed = [k for k in after if after[k] != before.get(k)]
+    if changed:
+        shown = [f"{k} = {after[k]}" if k in CONTROL else (f"{k} (changed)" if cfg.EDITABLE[k][1] == "secret" else k)
+                 for k in changed]
+        actlog.log("bridge", "settings", "Settings saved: " + "; ".join(shown))
     return {"ok": True}
 
 

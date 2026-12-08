@@ -5,4 +5,4 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/sbin/streamincos update --nightly
+ExecStart=/usr/sbin/streamincos update --scheduled

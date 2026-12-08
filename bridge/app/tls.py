@@ -47,8 +47,9 @@ def fingerprint(cert: x509.Certificate) -> str:
 class Authority:
     """CA, server certificate, issued device certificates and the revocation list, all in one folder."""
 
-    def __init__(self, folder: str):
+    def __init__(self, folder: str, cert_days: int = 365 * 10, renew_days: int = 365):
         self.folder = folder
+        self.cert_days, self.renew_days = cert_days, renew_days
         self._lock = threading.Lock()
         os.makedirs(folder, exist_ok=True)
         self._load_or_create()
@@ -95,8 +96,12 @@ class Authority:
             self._write_crl()
         self.renew_if_due()
 
-    RENEW_BEFORE = dt.timedelta(days=365)
+    cert_days = 365 * 10      # new certificates (Control → Certificate lifetime)
+    renew_days = 365          # renew the bridge's own certificate and revocation list this long before their end
     DEFAULT_NAMES = {"streaminc-bridge", "localhost", "127.0.0.1"}
+
+    def _renew_before(self) -> dt.timedelta:
+        return dt.timedelta(days=min(self.renew_days, self.cert_days // 2))
 
     def renew_if_due(self) -> list[str]:
         """Renew the bridge's own certificate and the revocation list by themselves when less than a year is left
@@ -106,7 +111,7 @@ class Authority:
         try:
             with open(self._p("server.pem"), "rb") as f:
                 cert = x509.load_pem_x509_certificates(f.read())[0]
-            if cert.not_valid_after_utc - _now() < self.RENEW_BEFORE:
+            if cert.not_valid_after_utc - _now() < self._renew_before():
                 try:
                     san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
                     hosts = [str(n.value) for n in san if str(n.value) not in self.DEFAULT_NAMES]
@@ -120,7 +125,7 @@ class Authority:
         try:
             with open(self._p("crl.pem"), "rb") as f:
                 crl = x509.load_pem_x509_crl(f.read())
-            due = crl.next_update_utc is None or crl.next_update_utc - _now() < self.RENEW_BEFORE
+            due = crl.next_update_utc is None or crl.next_update_utc - _now() < self._renew_before()
         except (OSError, ValueError):
             due = True
         if due:
@@ -146,7 +151,7 @@ class Authority:
                 .issuer_name(self.ca.subject).public_key(key.public_key())
                 .serial_number(x509.random_serial_number())
                 .not_valid_before(_now() - dt.timedelta(days=1))
-                .not_valid_after(_now() + dt.timedelta(days=365 * 10))
+                .not_valid_after(_now() + dt.timedelta(days=self.cert_days))
                 .add_extension(x509.SubjectAlternativeName(names), critical=False)
                 .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
@@ -200,7 +205,7 @@ class Authority:
                                          x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, owner[:60])]))
                 .issuer_name(self.ca.subject).public_key(pub).serial_number(serial)
                 .not_valid_before(_now() - dt.timedelta(days=1))
-                .not_valid_after(_now() + dt.timedelta(days=365 * 10))
+                .not_valid_after(_now() + dt.timedelta(days=self.cert_days))
                 .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
                 .add_extension(self._aki(), critical=False)
@@ -235,7 +240,7 @@ class Authority:
                 raise ValueError("Key too small (RSA needs 2048 bits or more)")
         elif not isinstance(pub, ec.EllipticCurvePublicKey):
             raise ValueError("Use an EC or RSA key")
-        days = max(1, min(int(days or 0), 365 * 10))
+        days = max(1, min(int(days or 0), self.cert_days))
         cns = csr.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
         label = (name or (str(cns[0].value) if cns else "") or "Certificate").strip()[:60]
         names: list[x509.GeneralName] = []
@@ -320,7 +325,7 @@ class Authority:
     def _write_crl(self, devices: list[dict] | None = None) -> None:
         devices = self._devices() if devices is None else devices
         b = (x509.CertificateRevocationListBuilder().issuer_name(self.ca.subject)
-             .last_update(_now() - dt.timedelta(minutes=5)).next_update(_now() + dt.timedelta(days=365 * 10))
+             .last_update(_now() - dt.timedelta(minutes=5)).next_update(_now() + dt.timedelta(days=self.cert_days))
              .add_extension(self._aki(), critical=False).add_extension(x509.CRLNumber(int(time.time())), critical=False))
         for d in devices:
             if d.get("revoked"):

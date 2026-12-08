@@ -42,7 +42,8 @@ _background: set[asyncio.Task] = set()
 async def fill(tmdb: Tmdb, cards: list[dict], wait: float = 4.0) -> list[dict]:
     """Fill poster/fanart/overview in place (and return the list). Never raises.
     Waits at most `wait` seconds; lookups still running then finish in the background and warm the cache."""
-    if not tmdb.enabled or not cards:
+    from .config import settings
+    if not tmdb.enabled or not cards or settings.artfill == "off":
         return cards
     todo = [c for c in cards if _gaps(c)][:LIMIT]
     sem = asyncio.Semaphore(8)

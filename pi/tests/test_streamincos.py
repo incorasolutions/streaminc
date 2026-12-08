@@ -122,7 +122,7 @@ def test_protect_on_and_off(tmp_path):
     out = run(root, "protect", "off")
     assert (root / "boot/firmware/cmdline.txt").read_text() == CMDLINE
     assert not (root / "etc/apt/apt.conf.d/53streamincos-protected").exists()
-    assert "RUN: systemctl disable streamincos-update.timer" in out
+    assert "disable streamincos-update.timer" not in out     # updates go on (the bridge's Control says when)
 
 
 def test_image_build_keeps_the_log_in_memory(tmp_path):
@@ -137,7 +137,7 @@ def test_updates_from_the_bridge_go_to_the_real_disk_when_protected():
     s = open(os.path.join(PI, "debian", "install-update")).read()
     assert "/media/root-ro" in s and "streamincos install-deb /run/streaminc-update.deb" in s
     units = os.path.join(PI, "debian")
-    assert "OnCalendar=*-*-* 04:00" in open(os.path.join(units, "streamincos-update.timer")).read()
+    assert "OnCalendar=*:0/15" in open(os.path.join(units, "streamincos-update.timer")).read()
     fb = open(os.path.join(units, "streamincos-firstboot.service")).read()
     assert "Before=streaminc-tv.service" in fb and "ConditionPathExists=!/var/lib/streaminc/streamincos-firstboot" in fb
 
@@ -174,3 +174,39 @@ def test_clock_kept_across_restarts(tmp_path):
     assert "RUN: date -u -s @" in out and "last known time" in out
     (root / "var/lib/streaminc/clock").write_text("garbage")
     assert "date -u -s" not in run(root, "clock", "restore")
+
+
+def test_system_updates_follow_the_bridges_control(tmp_path):
+    """The timer looks every 15 minutes; the update runs once a day from the chosen time (bridge → Control)."""
+    import datetime as dt
+    import json
+    root = pretend_pi(tmp_path)
+    data = root / "var/lib/streaminc"
+    data.mkdir(parents=True, exist_ok=True)
+    now = dt.datetime.now()
+    soon = (now - dt.timedelta(minutes=5)).strftime("%H:%M")
+    later = (now + dt.timedelta(hours=5)).strftime("%H:%M")
+    (data / "os-updates.conf").write_text(f"mode=off\ntime={soon}\n")
+    assert "off" in run(root, "update", "--scheduled")
+    (data / "os-updates.conf").write_text(f"mode=install\ntime={later}\n")
+    assert "apt-get" not in run(root, "update", "--scheduled")                  # not its time yet
+    (data / "os-updates.conf").write_text(f"mode=install\ntime={soon}\n")
+    out = run(root, "update", "--scheduled")
+    assert "apt-get update" in out and "reboot" not in out.replace("sudo reboot", "")
+    last = json.loads((data / "os-update-last.json").read_text())
+    assert last["state"] == "done" and last["how"] == "scheduled"
+    assert "apt-get" not in run(root, "update", "--scheduled")                  # once a day
+    (data / "os-update-day").write_text("2000-01-01")
+    (data / "os-updates.conf").write_text(f"mode=restart; rm -rf /\ntime={soon}\n")   # anything odd: the default
+    out = run(root, "update", "--scheduled")
+    assert "apt-get update" in out and "rm -rf" not in out
+
+
+def test_apt_timer_left_to_streamincos(tmp_path):
+    root = pretend_pi(tmp_path)
+    out = run(root, "setup")
+    conf = (root / "etc/apt/apt.conf.d/52streamincos-unattended").read_text()
+    assert 'APT::Periodic::Unattended-Upgrade "0";' in conf and "streamincos-update.timer" in out
+    timer = open(os.path.join(os.path.dirname(TOOL), "streamincos-update.timer")).read()
+    assert "OnCalendar=*:0/15" in timer
+    assert "--scheduled" in open(os.path.join(os.path.dirname(TOOL), "streamincos-update.service")).read()

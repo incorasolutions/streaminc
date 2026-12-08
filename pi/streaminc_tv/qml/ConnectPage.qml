@@ -11,7 +11,7 @@ FocusScope {
     property bool done: false
     property bool paused: false          // "Change bridge" is open: no retries behind it
     // Right after the box starts, the network (and its clock) may need a little while: keep trying quietly for
-    // the first 90 seconds, then show what's wrong, but go on trying every 15 seconds: when the bridge answers,
+    // the first 90 seconds, then show what's wrong, but go on trying (every 15 seconds; the bridge's Control): when the bridge answers,
     // streaminc opens by itself. Nothing is forgotten: the pairing stays as it is.
     readonly property int quietTries: 30
     function go() {
@@ -26,7 +26,7 @@ FocusScope {
             trying = false; tries++
             error = msg
             if (tries >= quietTries && busy) { busy = false; buttons.focusFirst() }
-            retry.interval = tries < quietTries ? 3000 : 15000
+            retry.interval = tries < quietTries ? 3000 : api.retrySeconds * 1000
             retry.restart()
         })
     }
@@ -47,7 +47,7 @@ FocusScope {
             width: 1300; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
             anchors.horizontalCenter: parent.horizontalCenter
             visible: page.error !== "" && !page.busy
-            text: page.error + "\n" + api.bridgeAddress + "\nTrying again by itself every 15 seconds…"; color: Theme.softRed; font.pixelSize: 26
+            text: page.error + "\n" + api.bridgeAddress + "\nTrying again by itself every " + api.retrySeconds + " seconds…"; color: Theme.softRed; font.pixelSize: 26
         }
         BtnRow {
             id: buttons; visible: !page.busy; focus: true

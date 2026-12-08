@@ -1,9 +1,9 @@
 [Unit]
-Description=streamincOS: updates every night at 04:00
+Description=streamincOS: system updates at the time chosen on the bridge (Control; 04:00 by default)
 
 [Timer]
-OnCalendar=*-*-* 04:00
-RandomizedDelaySec=20min
+OnCalendar=*:0/15
+RandomizedDelaySec=2min
 
 [Install]
 WantedBy=timers.target
