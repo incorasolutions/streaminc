@@ -51,7 +51,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0012.os0007"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0013.os0007"
 from contextlib import asynccontextmanager
 
 
@@ -2830,6 +2830,11 @@ def _client_ip(request: Request) -> str:
     return ip
 
 
+def _from_outside_unpaired(request: Request) -> bool:
+    """A device without a certificate reaching the bridge from outside (the secure gate marks it; a client can't fake it)."""
+    return request.headers.get("x-streaminc-unpaired") == "1" and bool(request.client) and request.client.host == "127.0.0.1"
+
+
 def _join_guard(request: Request) -> None:
     """At most 10 wrong codes per address in 10 minutes (invite codes can't be guessed by trying)."""
     ip = _client_ip(request)
@@ -2956,8 +2961,11 @@ async def device_enroll(body: EnrollBody, request: Request):
     u = _user(request)
     # From outside without a certificate (the gate marks it): only a device that just joined with an invite code.
     # The owner's own devices pair at home.
-    if request.headers.get("x-streaminc-unpaired") == "1" and request.client and request.client.host == "127.0.0.1" and not u:
-        raise HTTPException(403, "Pair your own devices at home (from outside, only invited devices can pair).")
+    if _from_outside_unpaired(request):
+        if settings.pair_outside == "nobody":
+            raise HTTPException(403, "Pairing from outside your home is off: pair this device at home.")
+        if not u and settings.pair_outside != "everyone":
+            raise HTTPException(403, "Pair your own devices at home (from outside, only invited devices can pair).")
     try:
         rec = await asyncio.to_thread(authority().issue, body.publicKey, body.name or request.headers.get("user-agent", ""),
                                       u["id"] if u else "owner")
@@ -3017,7 +3025,7 @@ async def certificate_ca():
 
 # --------------------------------------------------------------------------- Control + activity log
 
-CONTROL = ("secure_listen", "secure_port", "home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
+CONTROL = ("pair_outside", "secure_listen", "secure_port", "home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
            "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days")
 
 
@@ -3378,6 +3386,8 @@ async def join_peek(code: str, request: Request):
 async def join(body: JoinBody, request: Request):
     """Redeem an invite code (TV or phone): returns this device's own key."""
     _join_guard(request)
+    if settings.pair_outside == "nobody" and _from_outside_unpaired(request):
+        raise HTTPException(403, "Joining from outside your home is off: join with this code at home.")
     got = await asyncio.to_thread(users_store.redeem, body.code, body.name,
                                   body.device or request.headers.get("user-agent", ""))
     if got is None:

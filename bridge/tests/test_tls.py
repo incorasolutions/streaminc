@@ -180,6 +180,15 @@ async def test_join_from_outside_with_invite_code(monkeypatch, tmp_path):
         pub0, _ = device_key(tmp_path, "intruder")
         st, d = await raw(port, plain, "POST", "/api/devices/enroll", _j.dumps({"publicKey": pub0}).encode(), ["X-Api-Key: owner-key"])
         assert st == 403 and "at home" in d["detail"]
+        # Control: "everyone" lets your own key pair from outside; "nobody" closes joining too
+        main.settings.pair_outside = "everyone"
+        st, _ = await raw(port, plain, "POST", "/api/devices/enroll", _j.dumps({"publicKey": pub0, "name": "Away PC"}).encode(), ["X-Api-Key: owner-key"])
+        assert st == 200
+        a.set_revoked(a.devices()[0]["serial"], True)
+        main.settings.pair_outside = "nobody"
+        st, d = await raw(port, plain, "POST", "/api/join", _j.dumps({"code": inv["code"]}).encode())
+        assert st == 403 and "at home" in d["detail"]
+        main.settings.pair_outside = "invited"
         # wrong code: refused (and counted for that address)
         assert (await raw(port, plain, "POST", "/api/join", b'{"code":"AAAA-BBBB"}'))[0] == 404
         # the invite: redeem, then pair this PC with the key it gave
@@ -197,7 +206,7 @@ async def test_join_from_outside_with_invite_code(monkeypatch, tmp_path):
         st, h = await raw(port, paired, "GET", "/api/health", headers=[f"X-Api-Key: {j['key']}"])
         assert st == 200
         devs = a.devices()
-        assert [d["name"] for d in devs] == ["Zorin PC"]
+        assert [d["name"] for d in devs if not d["revoked"]] == ["Zorin PC"]
     finally:
         await gate.stop()
         server.should_exit = True

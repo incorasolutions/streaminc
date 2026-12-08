@@ -136,6 +136,9 @@ class Settings:
     # (the host side of the docker-compose mapping, when it differs).
     secure_listen: int = field(default_factory=lambda: int(_env("TLS_PORT", "8788")))
     secure_port: int = field(default_factory=lambda: int(_env("SECURE_PORT", "") or _env("TLS_PORT", "8788")))
+    # Who may pair a device from outside your home: invited (only invited people; your own devices pair at home),
+    # everyone (your own devices too) or nobody (every device pairs at home, invites included).
+    pair_outside: str = field(default_factory=lambda: _env("PAIR_OUTSIDE", "invited"))
     app_updates_source: str = field(default_factory=lambda: _env("APP_UPDATES_SOURCE", "both"))
     app_updates_hold: str = field(default_factory=lambda: _env("APP_UPDATES_HOLD", ""))
     box_os_updates: str = field(default_factory=lambda: _env("BOX_OS_UPDATES", "restart"))
@@ -225,6 +228,7 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "app_updates_auto": ("APP_UPDATES_AUTO", "onoff"),
     "secure_listen": ("TLS_PORT", "num"),
     "secure_port": ("SECURE_PORT", "num"),
+    "pair_outside": ("PAIR_OUTSIDE", "choice"),
     "app_updates_source": ("APP_UPDATES_SOURCE", "choice"),
     "app_updates_hold": ("APP_UPDATES_HOLD", "platforms"),
     "box_os_updates": ("BOX_OS_UPDATES", "choice"),
@@ -287,7 +291,8 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
     "box_details_days": (3, 1, 60, "TV box: keep details (days)"),
 }
 APP_PLATFORMS = ("tv", "phone", "tablet", "windows", "windowsSetup", "linux", "pi")
-CHOICES: dict[str, tuple[str, ...]] = {"box_os_updates": ("restart", "install", "off"),
+CHOICES: dict[str, tuple[str, ...]] = {"pair_outside": ("invited", "everyone", "nobody"),
+                                      "box_os_updates": ("restart", "install", "off"),
                                       "app_updates_source": ("both", "bridge", "github", "off"),
                                       "box_protect": ("keep", "on", "off"), "box_protect_restart": ("next", "now"),
                                       "box_screen": ("keep", "auto", "720p", "1080p", "2160p")}

@@ -55,7 +55,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0012 os.0007</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0013 os.0007</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -407,6 +407,15 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
       The plain port (this page, <b id="plain-port">8787</b>) is Docker's: change it in <code>docker-compose.yml</code>
       (<code>"8080:8787"</code>, then open this page on 8080 and update the bridge address on devices that use it).
       From outside your home: <b>Remote access</b> → port forwarded on your router.</p>
+    <h3>Pairing</h3>
+    <div class="grid">
+      <div><label>Who can pair a device from outside your home</label><select name="pair_outside">
+        <option value="invited">Only invited people (your own devices pair at home)</option>
+        <option value="everyone">Everyone with a key, your own devices too</option>
+        <option value="nobody">Nobody: every device pairs at home, invites included</option></select></div>
+    </div>
+    <p class="hint">Paired devices keep connecting from anywhere whatever you pick here; this only decides where a
+      new device can pair (or redeem an invite code). Revoke a device under <b>Devices</b>.</p>
     <h3>Certificates (the bridge's own authority, all local)</h3>
     <div class="grid">
       <div><label>Lifetime of new certificates (years, 1–10)</label><input name="cert_years" type="number" min="1" max="10"></div>
@@ -550,7 +559,7 @@ async function load(){
     if (v.music_url) test("music", true);
     if (v.music_api_key) test("aurral", true);
     if (v.remote_host) remoteCheck();
-    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "app_updates_source"]) F().elements[n].value = v[n];
+    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "app_updates_source", "pair_outside"]) F().elements[n].value = v[n];
     holdDraw(v.app_updates_hold || "");
     $("#plain-port").textContent = location.port || (location.protocol === "https:" ? "443" : "80");
     homeRows = r.homeRows || []; homeRowsDraw();

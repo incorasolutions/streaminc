@@ -24,6 +24,16 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0013 os.0007 (2026-12-08): Pairing from outside in Control
+
+- **Control → Pairing**: who can pair a new device from outside your home.
+  - **Only invited people** (the default, as before): your own devices pair at home; invited people can redeem
+    their code and pair from anywhere.
+  - **Everyone**: your own devices can pair from outside too (with your key).
+  - **Nobody**: every device pairs at home, and invite codes can only be redeemed at home.
+- Devices already paired keep connecting from anywhere whatever you pick. Changes are written to the activity log.
+- Bridge only: the apps are unchanged; the TV box package is rebuilt with the new version number only.
+
 ## 1.0 · b.0012 os.0007 (2026-12-08): Ports in Control
 
 `1.0-v0008.s0008.t0000.m0001.b0012.os0007` — the bridge, every app (Android TV, phone, tablet, Windows, Linux) and the TV box.
