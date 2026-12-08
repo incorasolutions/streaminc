@@ -55,7 +55,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0010 os.0006</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0011 os.0006</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -267,7 +267,8 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
     <h2>App updates <span class="badge" id="b-apps">checking</span></h2>
     <p class="hint">Your TVs, phones, tablets, PCs and streaminc boxes get their app updates from this bridge. Besides
       the apps that came with the bridge, it looks for newer ones on the project's <b>GitHub Releases</b> every
-      6 hours and offers them, even when the bridge itself wasn't updated. Empty = off.</p>
+      6 hours and offers them, even when the bridge itself wasn't updated. Empty = off. From where, and holding
+      back updates for some devices: <a href="#control">Control</a>.</p>
     <div class="grid">
       <div><label>GitHub repository (owner/name)</label><input name="app_updates_repo" placeholder="incorasolutions/streaminc"></div>
       <div><label>&nbsp;</label><button type="button" onclick="appsCheck()">Check now</button></div>
@@ -406,6 +407,13 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
       <div><label>Intro/credits: check the whole library every (hours, 0 = off)</label><input name="detect_sweep_hours" type="number" min="0" max="168"></div>
       <div><label>Library scan (pictures and details) every day at (HH:MM, or off)</label><input name="metadata_scan_time" placeholder="03:30"></div>
       <div><label>Fill missing posters and plots from TMDB</label><select name="artfill"><option value="on">On</option><option value="off">Off</option></select></div>
+      <div><label>App updates for your devices come from</label><select name="app_updates_source">
+        <option value="both">The bridge's update zip and GitHub Releases (the newest)</option>
+        <option value="bridge">Only the bridge's update zip</option>
+        <option value="github">Only GitHub Releases</option>
+        <option value="off">Nowhere: no app updates are offered</option></select></div>
+      <div><label>Hold back app updates for</label><input type="hidden" name="app_updates_hold">
+        <div id="hold" style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px"></div></div>
       <div><label>Check GitHub for new apps every 6 hours</label><select name="app_updates_auto"><option value="on">On</option><option value="off">Off (only when you press Check)</option></select></div>
     </div>
     <h3>TV boxes (streamincOS)</h3>
@@ -530,7 +538,8 @@ async function load(){
     if (v.music_url) test("music", true);
     if (v.music_api_key) test("aurral", true);
     if (v.remote_host) remoteCheck();
-    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen"]) F().elements[n].value = v[n];
+    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "app_updates_source"]) F().elements[n].value = v[n];
+    holdDraw(v.app_updates_hold || "");
     homeRows = r.homeRows || []; homeRowsDraw();
     activityLoad();
   } catch(e) { $("#m-save").innerHTML = `<span class="bad">${e.message}</span>`; }
@@ -654,7 +663,9 @@ async function devices(){
 function showApps(r){
   badge("apps", r.ok !== false, r.ok === false ? "problem" : (r.repo ? "on" : "off"));
   const names = {tv: "Android TV", phone: "Phone", tablet: "Tablet", windows: "Windows (zip)", windowsSetup: "Windows", linux: "Linux", pi: "streaminc box (Pi)"};
-  $("#apps").innerHTML = `<p class="hint">${r.checked ? "Last check " + new Date(r.checked * 1000).toLocaleString() + ": " : ""}${esc(r.message)}${r.release ? " (" + esc(r.release) + ")" : ""}</p>`
+  const src = {both: "the update zip and GitHub (the newest)", bridge: "only the update zip", github: "only GitHub", off: "nowhere (off)"};
+  $("#apps").innerHTML = `<p class="hint">${r.checked ? "Last check " + new Date(r.checked * 1000).toLocaleString() + ": " : ""}${esc(r.message)}${r.release ? " (" + esc(r.release) + ")" : ""}`
+    + (r.source ? `<br>Offered from ${src[r.source] || esc(r.source)}${(r.hold || []).length ? "; held back: " + r.hold.map(h => esc(HOLD[h] || h)).join(", ") : ""}.` : "") + `</p>`
     + `<table>` + Object.entries(r.apps || {}).map(([k, a]) => `<tr><td>${esc(names[k] || k)}</td><td>${esc(a.versionName)}</td></tr>`).join("") + `</table>`;
 }
 async function metaStatus(){
@@ -691,6 +702,14 @@ async function signCsr(){
     $("#csr-pem").value = ""; devices();
   } catch(e){ m.innerHTML = `<span class="bad">✗ ${esc(e.message)}</span>`; }
 }
+const HOLD = {tv: "Android TV", phone: "Phone", tablet: "Tablet", windowsSetup: "Windows", windows: "Windows (zip)", linux: "Linux", pi: "TV box"};
+function holdDraw(value){
+  const on = value.split(",");
+  $("#hold").innerHTML = Object.entries(HOLD).map(([k, n]) => `<label style="display:flex;gap:6px;align-items:center;margin:0">
+    <input type="checkbox" class="hold" value="${k}" style="width:auto" ${on.includes(k) ? "checked" : ""} onchange="holdSet()">${n}</label>`).join("");
+  holdSet();
+}
+function holdSet(){ F().elements.app_updates_hold.value = [...document.querySelectorAll("input.hold:checked")].map(c => c.value).join(","); }
 let homeRows = [];
 function homeRowsDraw(){
   F().elements.home_rows.value = homeRows.map(x => (x.shown ? "" : "-") + x.key).join(",");

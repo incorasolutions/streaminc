@@ -51,7 +51,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0010.os0006"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0011.os0006"
 from contextlib import asynccontextmanager
 
 
@@ -3016,7 +3016,7 @@ async def certificate_ca():
 
 # --------------------------------------------------------------------------- Control + activity log
 
-CONTROL = ("home_rows", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
+CONTROL = ("home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
            "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days")
 
 
@@ -3073,7 +3073,7 @@ async def _app_updates_loop() -> None:
     await asyncio.sleep(60)
     last = None
     while True:
-        if settings.app_updates_auto != "off":
+        if settings.app_updates_auto != "off" and settings.app_updates_source in ("both", "github"):
             await appupdates.check_github(settings.app_updates_repo, _apps_cache())
             st = appupdates.status
             msg = f"App updates check: {st.get('message')}" + (f" ({st['release']})" if st.get("release") else "")
@@ -3085,13 +3085,20 @@ async def _app_updates_loop() -> None:
 
 @app.get("/api/apps", dependencies=auth)
 async def apps_available():
-    """The newest app for each device this bridge has (update zip or GitHub Releases); apps offer to update."""
-    return await asyncio.to_thread(appupdates.available, None, _apps_cache())
+    """The newest app for each device this bridge has (update zip or GitHub Releases); apps offer to update.
+    Control decides from where (both, the update zip, GitHub, off) and which apps are held back."""
+    return await asyncio.to_thread(appupdates.available, None, _apps_cache(), *_app_choice())
+
+
+def _app_choice() -> tuple[str, tuple[str, ...]]:
+    return settings.app_updates_source, tuple(p for p in settings.app_updates_hold.split(",") if p)
 
 
 @app.get("/api/apps/status", dependencies=owner)
 async def apps_status():
-    return {**appupdates.status, "repo": settings.app_updates_repo, "apps": await asyncio.to_thread(appupdates.available, None, _apps_cache())}
+    source, hold = _app_choice()
+    return {**appupdates.status, "repo": settings.app_updates_repo, "source": source, "hold": list(hold),
+            "apps": await asyncio.to_thread(appupdates.available, None, _apps_cache(), source, hold)}
 
 
 @app.post("/api/apps/check", dependencies=owner)
@@ -3104,7 +3111,7 @@ async def apps_check():
 @app.get("/apps/{name}", dependencies=auth)
 async def app_download(name: str):
     from fastapi.responses import FileResponse
-    path = await asyncio.to_thread(appupdates.file_path, name, None, _apps_cache())
+    path = await asyncio.to_thread(appupdates.file_path, name, None, _apps_cache(), *_app_choice())
     if not path:
         raise HTTPException(404, "No such app file")
     media = ("application/vnd.android.package-archive" if name.endswith(".apk") else

@@ -60,29 +60,35 @@ def _entries(base: str) -> dict:
     return out
 
 
-def _chosen(base: str | None, extra: str | None) -> dict:
-    base = base or folder()
-    mine = _entries(base)
-    if extra:
+SOURCES = ("both", "bridge", "github", "off")
+
+
+def _chosen(base: str | None, extra: str | None, source: str = "both", hold=()) -> dict:
+    """source (the bridge's Control): both = the newest of the update zip and GitHub, bridge = only the update zip,
+    github = only GitHub Releases, off = none. hold: platforms whose updates are held back (not offered)."""
+    if source == "off":
+        return {}
+    mine = _entries(base or folder()) if source in ("both", "bridge") else {}
+    if extra and source in ("both", "github"):
         for name, (v, path) in _entries(extra).items():
             if name not in mine or _version(v) > _version(mine[name][0]):
                 mine[name] = (v, path)
-    return mine
+    return {k: v for k, v in mine.items() if k not in hold}
 
 
-def available(base: str | None = None, extra: str | None = None) -> dict:
+def available(base: str | None = None, extra: str | None = None, source: str = "both", hold=()) -> dict:
     """{"tv": {...}, "phone": {...}, …}: per app, the newest file the bridge has (update zip or GitHub)."""
     out = {}
-    for name, (v, path) in _chosen(base, extra).items():
+    for name, (v, path) in _chosen(base, extra, source, hold).items():
         file = os.path.basename(path)
         out[name] = {"versionName": str(v.get("versionName") or ""), "versionCode": int(v.get("versionCode") or 0),
                      "size": os.path.getsize(path), "sha256": _sha256(path), "url": f"/apps/{file}"}
     return out
 
 
-def file_path(name: str, base: str | None = None, extra: str | None = None) -> str | None:
+def file_path(name: str, base: str | None = None, extra: str | None = None, source: str = "both", hold=()) -> str | None:
     """Only the files offered in /api/apps can be downloaded."""
-    for _platform, (_v, path) in _chosen(base, extra).items():
+    for _platform, (_v, path) in _chosen(base, extra, source, hold).items():
         if os.path.basename(path) == name:
             return path
     return None

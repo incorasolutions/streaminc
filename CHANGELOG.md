@@ -24,6 +24,22 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0011 os.0006 (2026-12-08): App updates source in Control
+
+`1.0-v0008.s0008.t0000.m0001.b0011.os0006` — the bridge only; the apps and the TV box are unchanged.
+
+- **Control → App updates for your devices come from**:
+  - the bridge's update zip and GitHub Releases, the newest of the two (as before, the default);
+  - only the bridge's update zip;
+  - only GitHub Releases;
+  - nowhere: no app updates are offered.
+  With "only the update zip" or "nowhere", the 6-hourly GitHub check doesn't run either.
+- **Hold back app updates for**: Android TV, phone, tablet, Windows (installer or zip), Linux, TV box. A
+  held-back app isn't offered and its file can't be downloaded from the bridge until you untick it.
+- The App updates section shows where updates come from and what is held back. Changes are in the activity log.
+- Settings: `app_updates_source` (`APP_UPDATES_SOURCE`: both / bridge / github / off) and `app_updates_hold`
+  (`APP_UPDATES_HOLD`, e.g. `pi,tv`).
+
 ## 1.0 · b.0010 os.0006 (2026-12-08): TV picture resolution in Control
 
 `1.0-v0008.s0008.t0000.m0001.b0010.os0006` — the bridge and the TV box (streamincOS); the apps are unchanged.

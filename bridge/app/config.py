@@ -132,6 +132,8 @@ class Settings:
     metadata_scan_time: str = field(default_factory=lambda: _env("METADATA_SCAN_TIME", "03:30"))
     artfill: str = field(default_factory=lambda: _env("ARTFILL", "on"))
     app_updates_auto: str = field(default_factory=lambda: _env("APP_UPDATES_AUTO", "on"))
+    app_updates_source: str = field(default_factory=lambda: _env("APP_UPDATES_SOURCE", "both"))
+    app_updates_hold: str = field(default_factory=lambda: _env("APP_UPDATES_HOLD", ""))
     box_os_updates: str = field(default_factory=lambda: _env("BOX_OS_UPDATES", "restart"))
     box_os_update_time: str = field(default_factory=lambda: _env("BOX_OS_UPDATE_TIME", "04:00"))
     box_protect: str = field(default_factory=lambda: _env("BOX_PROTECT", "keep"))
@@ -217,6 +219,8 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "metadata_scan_time": ("METADATA_SCAN_TIME", "time_or_off"),
     "artfill": ("ARTFILL", "onoff"),
     "app_updates_auto": ("APP_UPDATES_AUTO", "onoff"),
+    "app_updates_source": ("APP_UPDATES_SOURCE", "choice"),
+    "app_updates_hold": ("APP_UPDATES_HOLD", "platforms"),
     "box_os_updates": ("BOX_OS_UPDATES", "choice"),
     "box_os_update_time": ("BOX_OS_UPDATE_TIME", "time"),
     "box_protect": ("BOX_PROTECT", "choice"),
@@ -274,7 +278,9 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
     "box_cache_gb": (3, 1, 100, "TV box: picture cache (GB)"),
     "box_details_days": (3, 1, 60, "TV box: keep details (days)"),
 }
+APP_PLATFORMS = ("tv", "phone", "tablet", "windows", "windowsSetup", "linux", "pi")
 CHOICES: dict[str, tuple[str, ...]] = {"box_os_updates": ("restart", "install", "off"),
+                                      "app_updates_source": ("both", "bridge", "github", "off"),
                                       "box_protect": ("keep", "on", "off"), "box_protect_restart": ("next", "now"),
                                       "box_screen": ("keep", "auto", "720p", "1080p", "2160p")}
 
@@ -337,6 +343,12 @@ def apply(s: "Settings", values: dict) -> None:
             v = ",".join(("" if shown else "-") + k for k, shown in home_rows(v))
             if v == ",".join(HOME_ROWS):
                 v = ""                                   # the default: new rows keep appearing in their place
+        elif kind == "platforms":
+            items = [t.strip() for t in v.split(",") if t.strip()]
+            bad = [t for t in items if t not in APP_PLATFORMS]
+            if bad:
+                raise ValueError(f"Hold back app updates: unknown {', '.join(bad)}")
+            v = ",".join(p for p in APP_PLATFORMS if p in items)
         elif kind == "onoff":
             v = "off" if v.lower() in ("off", "false", "0", "no") else "on"
         elif kind == "choice":

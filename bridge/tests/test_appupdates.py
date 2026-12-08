@@ -108,3 +108,48 @@ async def test_github_release_without_versions_or_repo(tmp_path):
     assert st["ok"] is False and "versions.json" in st["message"]
     st = await appupdates.check_github("", str(tmp_path / "c"), str(tmp_path))
     assert st["ok"] is None and "off" in st["message"]
+
+
+async def test_control_chooses_the_source_and_holds_back_apps(monkeypatch, tmp_path):
+    """Control: from both (the newest), only the update zip, only GitHub, or nowhere; and apps held back."""
+    zipdir, gh = tmp_path / "apps", tmp_path / "config" / "apps-github"
+    zipdir.mkdir()
+    gh.mkdir(parents=True)
+    (zipdir / "Streaminc.apk").write_bytes(b"tv-old")
+    (zipdir / "Streaminc-pi.deb").write_bytes(b"pi")
+    (zipdir / "versions.json").write_text(json.dumps({
+        "tv": {"versionCode": 1, "versionName": "1.0-b0001", "file": "Streaminc.apk"},
+        "pi": {"versionName": "1.0-b0001", "file": "Streaminc-pi.deb"}}))
+    (gh / "Streaminc-gh.apk").write_bytes(b"tv-new")
+    (gh / "versions.json").write_text(json.dumps({"tv": {"versionCode": 2, "versionName": "1.0-b0002", "file": "Streaminc-gh.apk"}}))
+    monkeypatch.setenv("APPS_DIR", str(zipdir))
+    monkeypatch.setattr(main.cfg, "CONFIG_FILE", str(tmp_path / "config" / "settings.json"))
+    monkeypatch.setattr(main.settings, "api_key", "")
+    monkeypatch.setattr(main.settings, "app_updates_hold", "")
+
+    async def offered(source, hold=""):
+        monkeypatch.setattr(main.settings, "app_updates_source", source)
+        monkeypatch.setattr(main.settings, "app_updates_hold", hold)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
+            apps = (await c.get("/api/apps")).json()
+            return {k: v["url"] for k, v in apps.items()}, c
+    assert (await offered("both"))[0] == {"tv": "/apps/Streaminc-gh.apk", "pi": "/apps/Streaminc-pi.deb"}
+    assert (await offered("bridge"))[0] == {"tv": "/apps/Streaminc.apk", "pi": "/apps/Streaminc-pi.deb"}
+    assert (await offered("github"))[0] == {"tv": "/apps/Streaminc-gh.apk"}
+    assert (await offered("off"))[0] == {}
+    assert (await offered("both", "pi"))[0] == {"tv": "/apps/Streaminc-gh.apk"}
+    # a held-back or switched-off app can't be downloaded either
+    monkeypatch.setattr(main.settings, "app_updates_source", "both")
+    monkeypatch.setattr(main.settings, "app_updates_hold", "pi")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
+        assert (await c.get("/apps/Streaminc-pi.deb")).status_code == 404
+        assert (await c.get("/apps/Streaminc-gh.apk")).status_code == 200
+
+
+def test_hold_back_values_checked():
+    import pytest
+    s = main.cfg.Settings()
+    main.cfg.apply(s, {"app_updates_hold": "pi, tv", "app_updates_source": "GITHUB"})
+    assert (s.app_updates_hold, s.app_updates_source) == ("tv,pi", "github")
+    with pytest.raises(ValueError):
+        main.cfg.apply(s, {"app_updates_hold": "toaster"})
