@@ -1,0 +1,7 @@
+[Unit]
+Description=streamincOS: remember the time (for the next start)
+RequiresMountsFor=/var/lib/streaminc
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/streamincos clock save

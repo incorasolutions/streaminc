@@ -112,6 +112,8 @@ Unattended-Upgrade::Automatic-Reboot-Time "04:00";
 Unattended-Upgrade::Remove-Unused-Dependencies "true";
 CONF
   ok "every night; a reboot at 04:00 only when an update needs one"
+  run systemctl enable streamincos-clock.service streamincos-clock-save.timer
+  ok "the box keeps its last known time across restarts (no clock battery on a Pi)"
 
   say "Quiet boot, straight into streaminc"
   config_set disable_splash 1
@@ -292,6 +294,26 @@ update() {  # system + security updates, on the real disk when protected
   fi
 }
 
+clock() {  # a Pi has no clock battery: keep the last known time on the data partition (like fake-hwclock, which
+  # the protected system would forget), so the box never starts years in the past (TLS, apt, timestamps)
+  need_root clock
+  local f="$DATA/clock" saved now
+  case "${1:-}" in
+    save)
+      mkdir -p "$DATA"
+      date -u +%s > "$f.tmp" && mv -f "$f.tmp" "$f" ;;
+    restore)
+      [ -f "$f" ] || exit 0
+      saved=$(cat "$f" 2>/dev/null || echo 0); now=$(date -u +%s)
+      case "$saved" in ''|*[!0-9]*) exit 0 ;; esac
+      if [ "$saved" -gt "$now" ]; then
+        run date -u -s "@$saved"
+        echo "clock set forward to the last known time ($(date -u -d "@$saved" 2>/dev/null || echo "$saved")); the network time follows"
+      fi ;;
+    *) echo "streamincos clock save|restore" >&2; exit 1 ;;
+  esac
+}
+
 install_deb() {  # a streaminc update from the bridge (started by install-update): onto the real disk, then restart
   need_root install-deb
   local deb="$1"
@@ -360,6 +382,7 @@ case "${1:-}" in
   update)  update "${2:-}" ;;
   protect) protect "${2:-status}" ;;
   install-deb) install_deb "$2" ;;
+  clock)   clock "${2:-}" ;;
   firstboot) firstboot ;;
   restart) need_root restart; run systemctl restart streaminc-tv ;;
   *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;

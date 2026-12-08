@@ -53,7 +53,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0005 os.0002</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0006 os.0003</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -243,6 +243,22 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
       anything else. <b>Revoke</b> stops a device at once, <b>Restore</b> lets it back in; nothing is deleted.
       Certificate fingerprint (the app shows the same): <code id="sec-fp">…</code></p>
     <div id="devices"></div>
+    <h3>Sign a certificate request (CSR)</h3>
+    <p class="hint">Certificates are made here, by the bridge's own certificate authority (nothing goes to the
+      internet). Make a key and a request where it will be used, for example
+      <code>openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout my.key -out my.csr -subj "/CN=my-laptop"</code>,
+      paste the request below and sign it. <b>Client</b>: passes the secure port (the bridge key or a user's key is
+      still needed behind it). <b>Server</b>: for one of your own services (add its names). It shows up in the list
+      above: <b>Revoke</b> / <b>Restore</b> as any device. The private key never leaves your machine.
+      <a href="#" onclick="downloadCa(); return false">Download the CA certificate</a> (streaminc-ca.pem) to trust them.</p>
+    <textarea id="csr-pem" rows="6" style="width:100%;font-family:monospace" placeholder="-----BEGIN CERTIFICATE REQUEST-----"></textarea>
+    <div class="row">
+      <div><label>Kind</label><select id="csr-kind"><option value="client">Client</option><option value="server">Server</option></select></div>
+      <div><label>Name (empty: the request's CN)</label><input id="csr-name"></div>
+      <div><label>Valid for (days, up to 3650)</label><input id="csr-days" type="number" min="1" max="3650" value="3650"></div>
+      <div><label>Extra names / IPs (server, comma separated)</label><input id="csr-hosts"></div>
+    </div>
+    <p><button type="button" onclick="signCsr()">Sign</button> <span id="m-csr"></span></p>
   </section>
 
   <section>
@@ -554,11 +570,11 @@ async function users(){
 async function devices(){
   try {
     const r = await api("GET", "/api/devices");
-    $("#sec-port").textContent = r.port; $("#sec-fp").textContent = r.caShort;
+    $("#sec-port").textContent = r.port; $("#sec-fp").textContent = r.caShort; caPem = r.ca || "";
     badge("secure", r.running, r.running ? "on" : "not running");
     $("#devices").innerHTML = (r.error ? `<p class="msg bad">${esc(r.error)}</p>` : "") +
       (r.devices.length ? `<table>` + r.devices.map(d => `<tr><td>${d.revoked ? "✗" : "✓"}</td>
-        <td><b>${esc(d.name)}</b> · ${esc(d.ownerName)}<br><span style="color:var(--muted)">paired ${when(d.issued)}</span></td>
+        <td><b>${esc(d.name)}</b> · ${d.fromCsr ? (d.kind === "server" ? "Server certificate" : "Client certificate") + (d.names && d.names.length ? " · " + esc(d.names.join(", ")) : "") : esc(d.ownerName)}<br><span style="color:var(--muted)">${d.fromCsr ? "signed" : "paired"} ${when(d.issued)}${d.expires ? " · until " + when(d.expires) : ""}</span></td>
         <td><button type="button" onclick="setDevice('${d.serial}', ${!d.revoked})">${d.revoked ? "Restore" : "Revoke"}</button></td></tr>`).join("") + `</table>`
         : `<p class="hint">No devices paired yet. Update the Streaminc app: it pairs by itself.</p>`);
   } catch(e){ $("#devices").innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
@@ -585,6 +601,24 @@ async function metaScan(){ try { await api("POST", "/api/metadata/scan"); } catc
 async function appsStatus(){ try { showApps(await api("GET", "/api/apps/status")); } catch(e){} }
 async function appsCheck(){ $("#apps").innerHTML = `<p class="hint">Checking GitHub…</p>`;
   try { await save(); showApps(await api("POST", "/api/apps/check")); } catch(e){ $("#apps").innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; } }
+let caPem = "";
+function saveFile(name, text){
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type: "application/x-pem-file"}));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function downloadCa(){ if (caPem) saveFile("streaminc-ca.pem", caPem); }
+async function signCsr(){
+  const m = $("#m-csr"); m.textContent = "Signing…";
+  try {
+    const r = await api("POST", "/api/certificates/sign", {csr: $("#csr-pem").value, kind: $("#csr-kind").value,
+      name: $("#csr-name").value, days: parseInt($("#csr-days").value || "3650", 10),
+      hosts: $("#csr-hosts").value.split(",").map(x => x.trim()).filter(Boolean)});
+    const file = (r.name || "certificate").replace(/[^A-Za-z0-9._-]+/g, "-") + ".pem";
+    saveFile(file, r.chain);
+    m.innerHTML = `<span class="ok">✓ Signed: ${esc(file)} downloaded (certificate + CA), until ${new Date(r.expires * 1000).toLocaleDateString()}</span>`;
+    $("#csr-pem").value = ""; devices();
+  } catch(e){ m.innerHTML = `<span class="bad">✗ ${esc(e.message)}</span>`; }
+}
 async function setDevice(serial, revoked){ try { await api("PUT", "/api/devices/" + serial, {revoked}); devices(); } catch(e){ alert(e.message); } }
 async function remoteCheck(){
   const m = $("#m-remote"); m.textContent = "Checking (up to 15 s)…";

@@ -24,7 +24,8 @@ chmod 755 "$R/usr/bin/streaminc-tv"
 
 D="$HERE/debian"
 install -m 644 "$D/streaminc-tv.service" "$R/usr/lib/systemd/system/streaminc-tv.service"
-install -m 644 "$D/streamincos-update.service" "$D/streamincos-update.timer" "$D/streamincos-firstboot.service" "$D/streaminc-cec.service" "$R/usr/lib/systemd/system/"
+install -m 644 "$D/streamincos-update.service" "$D/streamincos-update.timer" "$D/streamincos-firstboot.service" "$D/streaminc-cec.service" \
+  "$D/streamincos-clock.service" "$D/streamincos-clock-save.service" "$D/streamincos-clock-save.timer" "$R/usr/lib/systemd/system/"
 install -m 644 "$D/71-streaminc-cec.rules" "$R/usr/lib/udev/rules.d/71-streaminc-cec.rules"
 install -m 644 "$D/cec-keymap.toml" "$R/usr/share/streaminc-tv/cec-keymap.toml"
 install -m 755 "$D/cec-setup" "$R/usr/lib/streaminc-tv/cec-setup"

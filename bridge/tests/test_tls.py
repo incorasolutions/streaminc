@@ -224,3 +224,76 @@ async def test_gate_restarts_never_collide_and_retry_a_busy_port(tmp_path):
     finally:
         await gate.stop()
         up.close()
+
+
+def test_certificate_and_revocation_list_renew_themselves(tmp_path, monkeypatch):
+    """They last 10 years; with less than a year left the bridge makes new ones by itself, keeping its names
+    and the removed devices. Paired devices notice nothing (they trust the CA)."""
+    import datetime as dt
+    a = tls.Authority(str(tmp_path))
+    a.make_server_cert(["incora.example.org"])
+    ca_before = a.ca_pem()
+    assert a.renew_if_due() == []
+    later = tls._now() + dt.timedelta(days=365 * 9 + 200)
+    monkeypatch.setattr(tls, "_now", lambda: later)
+    assert a.renew_if_due() == ["server certificate", "revocation list"]
+    cert = x509.load_pem_x509_certificates(open(tmp_path / "server.pem", "rb").read())[0]
+    names = [str(n.value) for n in cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value]
+    assert "incora.example.org" in names and "streaminc-bridge" in names
+    assert cert.not_valid_after_utc > later + dt.timedelta(days=365 * 9)
+    assert a.ca_pem() == ca_before
+    assert a.renew_if_due() == []
+    assert tls.Authority(str(tmp_path)).ca_pem() == ca_before
+    assert a.server_context().verify_flags & 0x200000      # OpenSSL X509_V_FLAG_NO_CHECK_TIME
+
+
+def _csr(cn, sans=(), key=None):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.x509.oid import NameOID
+    key = key or ec.generate_private_key(ec.SECP256R1())
+    b = x509.CertificateSigningRequestBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)]))
+    if sans:
+        b = b.add_extension(x509.SubjectAlternativeName([x509.DNSName(s) for s in sans]), critical=False)
+    return key, b.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM).decode()
+
+
+async def test_owner_signs_a_csr_and_it_works_at_the_gate(tmp_path):
+    """Certificates made locally from your own request: a client one passes the gate, revoking it stops it."""
+    a = tls.Authority(str(tmp_path / "tls"))
+    key, csr = _csr("my-laptop")
+    rec = a.sign_csr(csr, "client", days=30)
+    assert rec["kind"] == "client" and rec["fromCsr"] and rec["name"] == "my-laptop"
+    assert [d["serial"] for d in a.devices()] == [rec["serial"]]
+    (tmp_path / "c.pem").write_text(rec["cert"])
+    (tmp_path / "c.key").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                       serialization.NoEncryption()))
+    up, up_port = await upstream()
+    gate = tls.Gate(a, 0, up_port, host="127.0.0.1")
+    await gate.start()
+    try:
+        assert (await talk(gate.bound_port, client_ctx(rec["ca"], tmp_path / "c.pem", tmp_path / "c.key"))).endswith(b"ok")
+        a.set_revoked(rec["serial"], True)
+        await gate.restart()
+        with pytest.raises((ssl.SSLError, ConnectionError, asyncio.IncompleteReadError)):
+            data = await talk(gate.bound_port, client_ctx(rec["ca"], tmp_path / "c.pem", tmp_path / "c.key"))
+            assert not data
+            raise ConnectionError("closed")
+    finally:
+        await gate.stop()
+        up.close()
+
+
+def test_server_csr_and_bad_requests(tmp_path):
+    from cryptography.x509.oid import ExtendedKeyUsageOID
+    a = tls.Authority(str(tmp_path))
+    _, csr = _csr("nas.home", ["nas.home"])
+    rec = a.sign_csr(csr, "server", days=99999, hosts=["192.168.1.5"])
+    cert = x509.load_pem_x509_certificate(rec["cert"].encode())
+    assert rec["names"] == ["nas.home", "192.168.1.5"]
+    assert ExtendedKeyUsageOID.SERVER_AUTH in cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    assert (cert.not_valid_after_utc - cert.not_valid_before_utc).days <= 3651
+    for bad in ("hello", csr.replace("MI", "MA", 1)):
+        with pytest.raises(ValueError):
+            a.sign_csr(bad, "client")
+    with pytest.raises(ValueError):
+        a.sign_csr(csr, "ca")

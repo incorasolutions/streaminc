@@ -103,6 +103,10 @@ class Bridge:
         cert, key, ca = self._files()
         ctx = ssl.create_default_context(cafile=ca)
         ctx.check_hostname = False
+        # The box's clock can be wrong right after it starts (a Pi has no clock battery; the protected system forgets
+        # the last time it saw): until the network time arrives, the bridge's certificate would look "not yet valid"
+        # and the box couldn't connect. Only the bridge's own CA is trusted here, so its dates aren't needed.
+        ctx.verify_flags |= getattr(ssl, "VERIFY_X509_NO_CHECK_TIME", 0x200000)
         ctx.load_cert_chain(cert, key)
         return ctx
 
@@ -213,12 +217,25 @@ class Bridge:
                 self._learn(h)
                 return h
             except BridgeError as e:
-                last = f"{host}:{port}: {e}"
+                why = e.__cause__.__class__.__name__ if e.__cause__ is not None else str(e)
+                last = f"{host}:{port}, {why}"
         self.route = "plain"
         self.secure_error = f"Secure connection not reachable ({last}). Plain connection at home."
-        h = self.call("GET", "/api/health")
+        try:
+            h = self.call("GET", "/api/health", timeout=8)
+        except BridgeError as e:
+            if routes:  # the plain home port is only a fallback: say what really failed
+                raise BridgeError(f"The bridge didn't answer on its secure address ({last}).") from e
+            raise
         self._learn(h)
         return h
+
+    @property
+    def address(self) -> str:
+        """The address shown on the box: the secure one once paired, else the plain home one."""
+        if self.paired and self.store.get("activeHost"):
+            return f"https://{self.store.get('activeHost')}:{self.store.get('activePort')}"
+        return self.url
 
     def _learn(self, h: dict) -> None:
         r = (h.get("secure") or {}).get("remote") or {}

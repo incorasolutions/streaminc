@@ -160,3 +160,17 @@ def test_nightly_update_writes_no_menu_status(tmp_path):
     root = pretend_pi(tmp_path)
     run(root, "update", "--nightly")
     assert not (root / "var/lib/streaminc/os-update.json").exists()
+
+
+def test_clock_kept_across_restarts(tmp_path):
+    import time
+    root = pretend_pi(tmp_path)
+    run(root, "clock", "save")
+    saved = int((root / "var/lib/streaminc/clock").read_text())
+    assert abs(saved - time.time()) < 5
+    assert "date -u -s" not in run(root, "clock", "restore")          # the clock is fine: left alone
+    (root / "var/lib/streaminc/clock").write_text(str(int(time.time()) + 400 * 86400))
+    out = run(root, "clock", "restore")                               # the box woke up in the past: moved forward
+    assert "RUN: date -u -s @" in out and "last known time" in out
+    (root / "var/lib/streaminc/clock").write_text("garbage")
+    assert "date -u -s" not in run(root, "clock", "restore")

@@ -1,0 +1,16 @@
+[Unit]
+Description=streamincOS: start from the last known time (a Pi has no clock battery)
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/streaminc
+After=local-fs.target
+Before=sysinit.target time-sync.target streaminc-tv.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/streamincos clock restore
+ExecStop=/usr/sbin/streamincos clock save
+
+[Install]
+WantedBy=sysinit.target

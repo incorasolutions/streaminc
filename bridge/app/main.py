@@ -50,7 +50,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0005.os0002"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0006.os0003"
 from contextlib import asynccontextmanager
 
 
@@ -62,7 +62,9 @@ async def _lifespan(_app):
     apps_task = asyncio.create_task(_app_updates_loop())
     meta_task = asyncio.create_task(_metadata_loop())
     burn_task = asyncio.create_task(_burn_loop())
+    cert_task = asyncio.create_task(_cert_loop())
     yield
+    cert_task.cancel()
     duck_task.cancel()
     apps_task.cancel()
     meta_task.cancel()
@@ -2841,6 +2843,17 @@ async def _start_gate() -> None:
         print(f"Secure connection not started: {e}")
 
 
+async def _cert_loop() -> None:
+    """Once a day: renew the bridge's certificate and revocation list when less than a year is left."""
+    while True:
+        await asyncio.sleep(86400)
+        try:
+            if await asyncio.to_thread(authority().renew_if_due):
+                await _gate_reload()
+        except Exception as e:  # noqa: BLE001
+            print(f"certificate renewal skipped: {e}", flush=True)
+
+
 async def _gate_reload() -> None:
     if _gate is not None:
         await _gate.restart()
@@ -2913,7 +2926,7 @@ async def devices_list():
     names = {u["id"]: u["name"] for u in users_store.list()}
     devs = [{**d, "ownerName": "Owner" if d.get("owner") == "owner" else names.get(d.get("owner"), "?")}
             for d in await asyncio.to_thread(authority().devices)]
-    return {"devices": devs, **_secure_info()}
+    return {"devices": devs, "ca": authority().ca_pem(), **_secure_info()}
 
 
 @app.put("/api/devices/{serial}", dependencies=owner)
@@ -2925,6 +2938,32 @@ async def device_update(serial: str, changes: dict[str, Any]):
         raise HTTPException(404, "No such device")
     await _gate_reload()
     return d
+
+
+class CsrBody(BaseModel):
+    csr: str
+    kind: str = "client"
+    name: str = ""
+    days: int = 3650
+    hosts: list[str] = []
+
+
+@app.post("/api/certificates/sign", dependencies=owner)
+async def certificate_sign(body: CsrBody):
+    """The owner signs a certificate request (CSR) with the bridge's own CA: a client certificate for the secure port,
+    or a server certificate for one of your own services. Listed with the devices (Revoke / Restore)."""
+    try:
+        rec = await asyncio.to_thread(authority().sign_csr, body.csr, body.kind, body.name, body.days, body.hosts)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return rec
+
+
+@app.get("/api/certificates/ca.pem", dependencies=owner)
+async def certificate_ca():
+    """The bridge's CA certificate (to trust its certificates elsewhere)."""
+    return Response(authority().ca_pem(), media_type="application/x-pem-file",
+                    headers={"Content-Disposition": 'attachment; filename="streaminc-ca.pem"'})
 
 
 @app.get("/api/secure", dependencies=auth)

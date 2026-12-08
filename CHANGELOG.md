@@ -24,6 +24,35 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0006 os.0003 (2026-12-08): The box reconnects by itself after a restart; certificates you control
+
+`1.0-v0008.s0008.t0000.m0001.b0006.os0003` — the bridge and the TV box (streamincOS); the apps are unchanged.
+
+**TV box: no more "Can't reach your bridge" after a restart.**
+- Cause: the Raspberry Pi has no clock battery. Right after it starts, its clock is behind until it reaches the
+  internet, so the bridge's certificate looked "not valid yet". The box then fell back to the home-only address
+  (`http://…:8787`), which doesn't answer from outside, and showed that address.
+- The box now checks the bridge against the CA it pinned when pairing, without the date (it is your own CA). It
+  connects at once, whatever the clock says.
+- The box also keeps its clock across restarts (saved every hour and at shutdown on the data partition, restored
+  early at boot), so it starts close to the right time even before the network is up.
+- The pairing is never lost. The box retries quietly for 90 seconds and then every 15 seconds by itself; when the
+  bridge answers, streaminc opens. The error names the secure address (`https://…:8788`), and **Change bridge**
+  pre-fills it.
+
+**Certificates (bridge).** Everything stays local: the bridge's own certificate authority, nothing sent to the internet.
+- **Renewed by themselves**: the bridge's certificate and its revocation list last 10 years. With less than a year
+  left they are renewed at start and checked daily; the names are kept. Paired devices notice nothing (they trust
+  the CA, which lasts 20 years).
+- A paired device stays in until you **Revoke** it: its certificate's end date (or a device with a wrong clock)
+  doesn't lock it out. Revoking still works at once.
+- **Sign a certificate request (CSR)**: in the setup page, under Secure connection. Paste a request made on your
+  own machine (the private key never leaves it), choose **Client** (passes the secure port; the bridge key or a
+  user's key is still needed behind it) or **Server** (for one of your own services, with extra names / IPs), and
+  the validity (up to 10 years). The certificate + CA downloads at once. It is listed with the devices: Revoke /
+  Restore. **Download the CA certificate** to trust them elsewhere.
+  API: `POST /api/certificates/sign`, `GET /api/certificates/ca.pem` (bridge key).
+
 ## 1.0 · b.0005 os.0002 (2026-12-08): Update the system from the box's menu
 
 `1.0-v0008.s0008.t0000.m0001.b0005.os0002` — the TV box (streamincOS) only; the bridge and the apps are unchanged.

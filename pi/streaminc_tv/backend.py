@@ -187,7 +187,7 @@ class Backend(QObject):
     health = Property(str, lambda s: json.dumps(s._health), notify=stateChanged)
     version = Property(str, lambda s: VERSION, constant=True)
     deviceName = Property(str, lambda s: s.device, constant=True)
-    bridgeAddress = Property(str, lambda s: s.bridge.url, notify=stateChanged)
+    bridgeAddress = Property(str, lambda s: s.bridge.address, notify=stateChanged)
 
     # ---------------------------------------------------------------- profiles
 

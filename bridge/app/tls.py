@@ -93,6 +93,40 @@ class Authority:
             self.make_server_cert([])
         if not os.path.isfile(self._p("crl.pem")):
             self._write_crl()
+        self.renew_if_due()
+
+    RENEW_BEFORE = dt.timedelta(days=365)
+    DEFAULT_NAMES = {"streaminc-bridge", "localhost", "127.0.0.1"}
+
+    def renew_if_due(self) -> list[str]:
+        """Renew the bridge's own certificate and the revocation list by themselves when less than a year is left
+        (they last 10 years). Paired devices notice nothing: they trust the CA, not a particular certificate.
+        Returns what was renewed."""
+        done = []
+        try:
+            with open(self._p("server.pem"), "rb") as f:
+                cert = x509.load_pem_x509_certificates(f.read())[0]
+            if cert.not_valid_after_utc - _now() < self.RENEW_BEFORE:
+                try:
+                    san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+                    hosts = [str(n.value) for n in san if str(n.value) not in self.DEFAULT_NAMES]
+                except x509.ExtensionNotFound:
+                    hosts = []
+                self.make_server_cert(hosts)
+                done.append("server certificate")
+        except (OSError, ValueError, IndexError):
+            self.make_server_cert([])
+            done.append("server certificate")
+        try:
+            with open(self._p("crl.pem"), "rb") as f:
+                crl = x509.load_pem_x509_crl(f.read())
+            due = crl.next_update_utc is None or crl.next_update_utc - _now() < self.RENEW_BEFORE
+        except (OSError, ValueError):
+            due = True
+        if due:
+            self._write_crl()
+            done.append("revocation list")
+        return done
 
     def make_server_cert(self, hosts: list[str]) -> None:
         """The bridge's own certificate (apps check it comes from the CA; names are informational)."""
@@ -180,6 +214,70 @@ class Authority:
         return {**rec, "cert": cert.public_bytes(serialization.Encoding.PEM).decode(), "ca": self.ca_pem(),
                 "caFingerprint": self.ca_fingerprint()}
 
+    def sign_csr(self, csr_pem: str, kind: str = "client", name: str = "", days: int = 365 * 10,
+                 hosts: list[str] | None = None) -> dict:
+        """Sign a certificate request (CSR, PEM) made by you elsewhere, with this bridge's own CA.
+        kind "client": a certificate that passes the secure port's gate (the bridge key or a user's key is still
+        needed behind it). kind "server": for one of your own services (names from the CSR plus `hosts`).
+        It is listed with the devices and can be revoked/restored the same way."""
+        try:
+            csr = x509.load_pem_x509_csr(csr_pem.strip().encode())
+        except ValueError as e:
+            raise ValueError("That isn't a certificate request (PEM, -----BEGIN CERTIFICATE REQUEST-----)") from e
+        if not csr.is_signature_valid:
+            raise ValueError("The request's signature doesn't match its key")
+        if kind not in ("client", "server"):
+            raise ValueError("Choose client or server")
+        pub = csr.public_key()
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        if isinstance(pub, rsa.RSAPublicKey):
+            if pub.key_size < 2048:
+                raise ValueError("Key too small (RSA needs 2048 bits or more)")
+        elif not isinstance(pub, ec.EllipticCurvePublicKey):
+            raise ValueError("Use an EC or RSA key")
+        days = max(1, min(int(days or 0), 365 * 10))
+        cns = csr.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+        label = (name or (str(cns[0].value) if cns else "") or "Certificate").strip()[:60]
+        names: list[x509.GeneralName] = []
+        try:
+            names += list(csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value)
+        except x509.ExtensionNotFound:
+            pass
+        for h in hosts or []:
+            h = h.strip()
+            if h:
+                try:
+                    names.append(x509.IPAddress(ipaddress.ip_address(h)))
+                except ValueError:
+                    names.append(x509.DNSName(h))
+        if kind == "server" and not names and cns:
+            names.append(x509.DNSName(str(cns[0].value)))
+        serial = x509.random_serial_number()
+        b = (x509.CertificateBuilder()
+             .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, label),
+                                      x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, "owner")]))
+             .issuer_name(self.ca.subject).public_key(pub).serial_number(serial)
+             .not_valid_before(_now() - dt.timedelta(days=1))
+             .not_valid_after(_now() + dt.timedelta(days=days))
+             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH if kind == "server"
+                                                   else ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+             .add_extension(x509.SubjectKeyIdentifier.from_public_key(pub), critical=False)
+             .add_extension(self._aki(), critical=False))
+        if names:
+            b = b.add_extension(x509.SubjectAlternativeName(names), critical=False)
+        cert = b.sign(self.ca_key, hashes.SHA256())
+        rec = {"serial": format(serial, "x"), "name": label, "owner": "owner", "issued": int(time.time()),
+               "fingerprint": fingerprint(cert), "revoked": False, "kind": kind, "fromCsr": True,
+               "expires": int(cert.not_valid_after_utc.timestamp()),
+               "names": [str(n.value) for n in names]}
+        with self._lock:
+            devices = self._devices()
+            devices.append(rec)
+            self._save_devices(devices)
+        pem = cert.public_bytes(serialization.Encoding.PEM).decode()
+        return {**rec, "cert": pem, "chain": pem + self.ca_pem(), "ca": self.ca_pem()}
+
     def set_revoked(self, serial: str, revoked: bool) -> dict:
         with self._lock:
             devices = self._devices()
@@ -241,6 +339,9 @@ class Authority:
         ctx.load_verify_locations(cafile=self._p("ca.pem"))
         ctx.load_verify_locations(cafile=self._p("crl.pem"))
         ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
+        # A paired device stays paired until you remove it (the revocation list): its certificate's end date (10
+        # years) doesn't lock it out, and neither does a device whose own clock is wrong.
+        ctx.verify_flags |= getattr(ssl, "VERIFY_X509_NO_CHECK_TIME", 0x200000)
         # Paired devices show their certificate (checked against our CA and the revocation list). A device without one
         # may only join with an invite code (Gate._invite_only): redeem the code and pair itself, nothing else.
         ctx.verify_mode = ssl.CERT_OPTIONAL

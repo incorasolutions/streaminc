@@ -58,7 +58,9 @@ def test_package_contents(tmp_path):
               "./usr/lib/streaminc-tv/install-update", "./etc/sudoers.d/streaminc-tv", "./usr/lib/streaminc-tv/os-update", "./etc/sudoers.d/streaminc-tv-os", "./usr/lib/udev/rules.d/71-streaminc-cec.rules", "./usr/sbin/streamincos",
               "./usr/share/plymouth/themes/streaminc/streaminc.plymouth", "./usr/share/plymouth/themes/streaminc/logo.png",
               "./usr/share/icons/streaminc-blank/cursors/default", "./usr/lib/streaminc-tv/cec-follower",
-              "./usr/lib/systemd/system/streaminc-cec.service", "./usr/share/icons/streaminc-blank/index.theme"):
+              "./usr/lib/systemd/system/streaminc-cec.service", "./usr/share/icons/streaminc-blank/index.theme",
+              "./usr/lib/systemd/system/streamincos-clock.service", "./usr/lib/systemd/system/streamincos-clock-save.timer",
+              "./usr/lib/systemd/system/streamincos-clock-save.service"):
         assert f in files, f
     assert "__pycache__" not in files and "tests/" not in files
     assert "-r--r----- root/root" in [l for l in files.splitlines() if "sudoers.d/streaminc-tv" in l][0]
