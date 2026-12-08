@@ -192,6 +192,30 @@ def auto(kind: str, item: int):
     return {"ok": True}
 
 
+@app.get("/api/movie/{item}/segments")
+def movie_segments(item: int):
+    STATE["segments_asked"] = STATE.get("segments_asked", 0) + 1
+    return {"intro": {"startMs": 1000, "endMs": 20000, "source": "auto"}, "recap": None, "creditsMs": None,
+            "creditsBeforeEndMs": None, "creditsSource": None, "chapters": [], "markers": {}, "autoDetected": True}
+
+
+@app.get("/api/episode/{item}/segments")
+def episode_segments(item: int):
+    return {"intro": None, "recap": None, "creditsMs": 280000, "creditsBeforeEndMs": None, "creditsSource": "auto",
+            "chapters": [], "markers": {}, "autoDetected": True}
+
+
+@app.get("/api/detect/status")
+def detect_status():
+    return {"enabled": True, "available": True, "method": "built-in", "current": ["season", 3, 1], "queued": 12,
+            "queuedWatching": 0, "done": 40, "seasonsDone": 40, "known": 412, "problem": None, "sweepAt": 1}
+
+
+@app.post("/api/detect/library")
+def detect_library():
+    return {"queued": 57}
+
+
 @app.get("/api/episode/{item}/next")
 def next_ep(item: int):
     n = item + 1

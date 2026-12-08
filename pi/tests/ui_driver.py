@@ -135,7 +135,12 @@ steps = [
     (800, lambda: (shot("02b-box-menu"), key(Qt.Key_Down), key(Qt.Key_Down), key(Qt.Key_Up), key(Qt.Key_Up), key(Qt.Key_Return))),  # ↓↓↑↑ in the menu: Switch profile
     (1200, lambda: (check("↑/↓ stay in the box menu", page() == "ProfilesPage", page()), key(Qt.Key_Escape))),
     (800, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Right, 5), key(Qt.Key_Return))),               # Settings
-    (800, lambda: (check("settings", page() == "SettingsPage", page()), shot("03-settings"))),
+    (800, lambda: (check("settings", page() == "SettingsPage", page()), shot("03-settings"), key(Qt.Key_Down, 3), key(Qt.Key_Return))),   # Intros, credits & next episode
+    (1200, lambda: (check("intros page", page() == "IntrosPage", page()),
+                    check("detection status from the bridge", "412 files known" in json.dumps(var(nav.property("currentItem").property("status")) or {}) or
+                          (var(nav.property("currentItem").property("status")) or {}).get("known") == 412, var(nav.property("currentItem").property("status"))),
+                    shot("03b-intros"), key(Qt.Key_Escape))),
+    (800, lambda: (check("back in settings", page() == "SettingsPage", page()), key(Qt.Key_Up, 3))),
     (0, lambda: key(Qt.Key_Return)),                                                         # Profile: switch
     (800, lambda: (check("switch profile", page() == "ProfilesPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),
     (600, lambda: (shot("04-pin"), key(Qt.Key_1), key(Qt.Key_2), key(Qt.Key_3), key(Qt.Key_4))),   # PIN for Main
@@ -153,6 +158,7 @@ steps = [
     (1200, lambda: (check("subtitle saved", (state()["saved_sub"] or {}).get("id") == "os:1", state()["saved_sub"]),
                     check("back on details", page() == "DetailsPage", page()), key(Qt.Key_Left), key(Qt.Key_Return))),   # Play
     (4000, lambda: (check("player", page() == "PlayerPage", page()), check("plays", player.property("position") > 0.5, player.property("position")),
+                    check("the intro (1 s – 20 s) skipped by itself", player.property("position") >= 19, player.property("position")),
                     check("russian audio picked", '"lang": "rus", "title": "", "selected": true' in player.property("tracks"), player.property("tracks")),
                     check("subtitle track added", '"type": "sub"' in player.property("tracks"), player.property("tracks")),
                     shot("09-playing"))),

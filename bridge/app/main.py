@@ -50,7 +50,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0007.s0007.t0000.m0001.b0004.os0001"
+VERSION = "1.0-v0008.s0008.t0000.m0001.b0004.os0001"
 from contextlib import asynccontextmanager
 
 
@@ -1101,8 +1101,11 @@ def _start_episode_auto(episode_id: int, season: bool, e: dict | None = None) ->
 # --------------------------------------------------------------------------- automatic intro / credits detection
 
 _detect_store: detect.Store | None = None
-_detect_queue: asyncio.Queue | None = None
-_detect_state: dict = {"available": None, "current": None, "done": 0, "queued": []}
+_detect_queue: asyncio.PriorityQueue | None = None
+_detect_state: dict = {"available": None, "current": None, "done": 0, "queued": {}, "problem": None,
+                       "sweepAt": None}
+PRIO_WATCH, PRIO_RECENT, PRIO_SWEEP, PRIO_MOVIES = 0, 1, 2, 3   # what you're watching first, the library last
+_detect_seq = 0
 
 
 def _store() -> detect.Store:
@@ -1134,40 +1137,97 @@ async def _season_files(series_id: int, season: int) -> list[str]:
     return out
 
 
-def queue_season(series_id: int, season: int, force: bool = False) -> bool:
-    """Ask the background worker to analyze a season (returns False when detection is off)."""
-    if not _detect_on() or _detect_queue is None or season <= 0:
+def _queue(key: tuple, prio: int, force: bool = False) -> bool:
+    global _detect_seq
+    if not _detect_on() or _detect_queue is None:
         return False
-    key = (series_id, season)
-    if key in _detect_state["queued"] or _detect_state["current"] == key:
+    if _detect_state["current"] == key and not force:
         return True
-    _detect_state["queued"].append(key)
-    _detect_queue.put_nowait((series_id, season, force))
+    have = _detect_state["queued"].get(key)
+    if have is not None and have <= prio and not force:
+        return True
+    _detect_state["queued"][key] = prio
+    _detect_seq += 1
+    _detect_queue.put_nowait((prio, _detect_seq, key, force))
     return True
 
 
-async def _detect_worker() -> None:
+def queue_season(series_id: int, season: int, force: bool = False, prio: int = PRIO_WATCH) -> bool:
+    """Ask the background worker to analyze a season (returns False when detection is off)."""
+    if season <= 0:
+        return False
+    return _queue(("season", series_id, season), prio, force)
+
+
+def queue_movie(path: str | None, prio: int = PRIO_WATCH) -> bool:
+    if not path or _store().get(path) is not None:
+        return False
+    return _queue(("movie", path), prio)
+
+
+def _unreachable(files: list[str]) -> None:
+    _detect_state["problem"] = (
+        f"The bridge can't open {files[0]} — check the path mappings in the bridge setup (the bridge needs to see "
+        "your media folders, read only is enough)")
+
+
+async def _analyze_season(series_id: int, season: int, force: bool) -> None:
     import os
+    files = await _season_files(series_id, season)
+    paths = [p for p in files if os.path.isfile(p)]
+    if files and not paths:
+        _unreachable(files)
+        return
+    sig = "|".join(f"{p}:{os.path.getsize(p)}" for p in paths)
+    skey = f"{series_id}:{season}"
+    if not paths or (not force and _store().season_signature(skey) == sig):
+        return
+    refs: list[str] = []
+    if len(paths) < 3:  # a short season: compare with the neighbouring seasons' episodes too
+        for other, pick in ((season - 1, slice(-2, None)), (season + 1, slice(0, 2))):
+            if other > 0:
+                try:
+                    refs += [p for p in (await _season_files(series_id, other))[pick] if os.path.isfile(p)]
+                except Exception:  # noqa: BLE001
+                    pass
+    if len(paths) + len(refs) < 2:
+        return
+    results = await asyncio.to_thread(detect.analyze_season, paths, refs)
+    st = _store()
+    for p, rec in results.items():
+        st.put(p, rec)
+    st.mark_season(skey, sig)
+    await asyncio.to_thread(st.save)
+    _detect_state["problem"] = None
+    _detect_state["done"] += 1
+
+
+async def _analyze_movie(path: str) -> None:
+    import os
+    if not os.path.isfile(path):
+        _unreachable([path])
+        return
+    rec = await asyncio.to_thread(detect.analyze_movie, path)
+    st = _store()
+    st.put(path, rec)  # an empty result is kept too: the movie isn't analyzed again until its file changes
+    await asyncio.to_thread(st.save)
+    _detect_state["done"] += 1
+
+
+async def _detect_worker() -> None:
     while True:
-        series_id, season, force = await _detect_queue.get()
-        key = (series_id, season)
-        if key in _detect_state["queued"]:
-            _detect_state["queued"].remove(key)
+        prio, _, key, force = await _detect_queue.get()
+        if _detect_state["queued"].get(key) != prio:
+            continue  # a stale copy: the same job was queued again with a higher priority (or already done)
+        _detect_state["queued"].pop(key, None)
         _detect_state["current"] = key
         try:
-            paths = [p for p in await _season_files(series_id, season) if os.path.isfile(p)]
-            sig = "|".join(f"{p}:{os.path.getsize(p)}" for p in paths)
-            skey = f"{series_id}:{season}"
-            if len(paths) >= 2 and (force or _store().season_signature(skey) != sig):
-                results = await asyncio.to_thread(detect.analyze_season, paths)
-                st = _store()
-                for p, rec in results.items():
-                    st.put(p, rec)
-                st.mark_season(skey, sig)
-                await asyncio.to_thread(st.save)
-                _detect_state["done"] += 1
+            if key[0] == "season":
+                await _analyze_season(key[1], key[2], force)
+            else:
+                await _analyze_movie(key[1])
         except Exception as e:  # noqa: BLE001 - one bad season must not stop the worker
-            detect.log.warning("detection failed for series %s season %s: %s", series_id, season, e)
+            detect.log.warning("detection failed for %s: %s", key, e)
         finally:
             _detect_state["current"] = None
 
@@ -1195,23 +1255,62 @@ async def _detect_recent_loop() -> None:
                     k = (e["seriesId"], e["seasonNumber"])
                     if k not in seen:
                         seen.add(k)
-                        queue_season(*k)
+                        queue_season(*k, prio=PRIO_RECENT)
         except Exception as e:  # noqa: BLE001
             detect.log.info("recent-season scan skipped: %s", e)
         await asyncio.sleep(3 * 3600)
 
 
+async def _detect_sweep() -> int:
+    """Queue every season and movie of the library (already analyzed ones are skipped quickly)."""
+    n = 0
+    if sonarr.enabled:
+        for s in await sonarr.get("/series") or []:
+            for se in s.get("seasons") or []:
+                if se.get("seasonNumber", 0) > 0 and ((se.get("statistics") or {}).get("episodeFileCount") or 0) > 0:
+                    n += queue_season(s["id"], se["seasonNumber"], prio=PRIO_SWEEP)
+    if radarr.enabled:
+        for m in await radarr.get("/movie") or []:
+            f = m.get("movieFile") or {}
+            if m.get("hasFile") and f.get("path"):
+                n += queue_movie(settings.map_path(f["path"]), prio=PRIO_MOVIES)
+    _detect_state["sweepAt"] = int(time.time())
+    return n
+
+
+async def _detect_sweep_loop() -> None:
+    """The whole library, in the background at low priority: 5 minutes after start, then twice a day.
+    Intros and credits are then known for everything before anyone presses play."""
+    await asyncio.sleep(300)
+    while True:
+        try:
+            if _detect_on():
+                await _detect_sweep()
+        except Exception as e:  # noqa: BLE001
+            detect.log.info("library sweep skipped: %s", e)
+        await asyncio.sleep(12 * 3600)
+
+
 async def _start_detection() -> None:
     global _detect_queue
-    _detect_queue = asyncio.Queue()
+    _detect_queue = asyncio.PriorityQueue()
     asyncio.create_task(_detect_worker())
     asyncio.create_task(_detect_recent_loop())
+    asyncio.create_task(_detect_sweep_loop())
 
 
 @app.get("/api/detect/status", dependencies=auth)
 async def detect_status():
-    return {"enabled": _detect_on(), "available": _detect_state["available"], "current": _detect_state["current"],
-            "queued": _detect_state["queued"], "seasonsDone": _detect_state["done"]}
+    on = _detect_on()
+    q = _detect_state["queued"]
+    cur = _detect_state["current"]
+    return {"enabled": on, "available": _detect_state["available"],
+            "method": detect.method() if _detect_state["available"] else None,
+            "current": list(cur) if cur else None, "queued": len(q),
+            "queuedWatching": sum(1 for p in q.values() if p == PRIO_WATCH),
+            "done": _detect_state["done"], "seasonsDone": _detect_state["done"],
+            "known": len(_store().data["files"]), "problem": _detect_state["problem"],
+            "sweepAt": _detect_state["sweepAt"]}
 
 
 @app.post("/api/detect/episode/{episode_id}", dependencies=owner)
@@ -1221,6 +1320,14 @@ async def detect_episode_season(episode_id: int):
     if not queue_season(e["seriesId"], e["seasonNumber"], force=True):
         raise HTTPException(409, "Automatic detection is off or ffmpeg is missing on the bridge")
     return {"queued": True}
+
+
+@app.post("/api/detect/library", dependencies=owner)
+async def detect_library():
+    """Analyze the whole library now (in the background, what you watch still goes first)."""
+    if not _detect_on():
+        raise HTTPException(409, "Automatic detection is off or ffmpeg is missing on the bridge")
+    return {"queued": await _detect_sweep()}
 
 
 # --------------------------------------------------------------------------- Watch & burn (Prowlarr2)
@@ -2226,7 +2333,10 @@ def _segments(src, series_key: str | None) -> dict:
 @app.get("/api/movie/{tmdb_id}/segments", dependencies=auth)
 async def movie_segments(tmdb_id: int):
     src, _, _ = await _movie_source(tmdb_id)
-    return await asyncio.to_thread(_segments, src, f"movie:{tmdb_id}")
+    seg = await asyncio.to_thread(_segments, src, f"movie:{tmdb_id}")
+    if seg["creditsMs"] is None and seg["creditsBeforeEndMs"] is None and src:
+        queue_movie(src.existing_path())  # the credits: found in the background for next time
+    return seg
 
 
 @app.get("/api/episode/{episode_id}/segments", dependencies=auth)

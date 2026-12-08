@@ -14,7 +14,7 @@ FocusScope {
     TopBar { id: top; current: "settings"; Keys.onDownPressed: col.focusFirst() }
     Column {
         id: col
-        x: Theme.edge; y: 160; spacing: 22
+        x: Theme.edge; y: 150; spacing: 18
         function items() { var o = []; for (var i = 0; i < children.length; i++) if (children[i].visible && children[i].hasOwnProperty("clicked")) o.push(children[i]); return o }
         function focusFirst() { var it = items(); if (it.length) it[0].forceActiveFocus() }
         function move(d) { var it = items(); for (var i = 0; i < it.length; i++) if (it[i].activeFocus) { if (i + d >= 0 && i + d < it.length) { it[i + d].forceActiveFocus(); return true } else return false } return false }
@@ -39,6 +39,7 @@ FocusScope {
             text: page.updating ? "Installing… streaminc restarts by itself" : "Update to " + (page.update ? page.update.version : "")
             onClicked: if (!page.updating) { page.updating = true; app.handle(api.installUpdate(), function () {}, function (m) { page.updating = false; app.toast(m) }) }
         }
+        Btn { text: "Intros, credits & next episode  ›"; onClicked: app.push("IntrosPage.qml") }
         Btn {
             property bool on: api.setting("hwdec") === "on"
             text: "Hardware video decoding: " + (on ? "on" : "off (the processor plays up to 1080p)")

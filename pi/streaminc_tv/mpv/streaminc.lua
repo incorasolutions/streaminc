@@ -566,3 +566,120 @@ mp.register_script_message("streaminc-results", function(json)
     open_menu(string.format("Subtitles from the bridge (%d)", #list), items)
 end)
 mp.register_script_message("streaminc-note", function(msg) mp.osd_message(msg or "", 4) end)
+
+-- ------------------------------------------------------------------ skip intro / recap, Up next at the credits
+-- streaminc sends what the bridge knows about this file (chapters, your markers, automatic detection):
+-- {ranges = {{s=, e=, label="intro"|"recap"}}, credits = seconds, mode = "auto"|"button"|"off",
+--  next = "S1E2 · Title" (when there is a next episode), autonext = true|false}
+local segs = nil
+local extra = mp.create_osd_overlay("ass-events")
+local skipped, skip_at, skip_range = {}, 0, nil
+local nxt = nil             -- {left = seconds, dismissed = bool} while the Up next card shows
+local bound = nil
+local BLUE, BLUE_DEEP = "FFB48D", "E6865A"     -- the TV box's accent colours (ASS colours are BGR)
+
+local function unbind_extra()
+    if not bound then return end
+    for _, k in ipairs({"ENTER", "KP_ENTER", "ESC", "BS"}) do mp.remove_key_binding("streaminc-x-" .. k) end
+    bound = nil
+end
+
+local function bind_extra(kind, ok, back)
+    if bound == kind then return end
+    unbind_extra()
+    for _, k in ipairs({"ENTER", "KP_ENTER"}) do mp.add_forced_key_binding(k, "streaminc-x-" .. k, ok) end
+    if back then for _, k in ipairs({"ESC", "BS"}) do mp.add_forced_key_binding(k, "streaminc-x-" .. k, back) end end
+    bound = kind
+end
+
+local function card(lines, wide)
+    local w, h = screen()
+    local s = h / 1080
+    local a = assdraw.ass_new()
+    local x1, y1 = w - 60 * s, h - 70 * s
+    local x0, y0 = x1 - (wide and 760 or 420) * s, y1 - (#lines * 52 + 40) * s
+    box(a, x0, y0, x1, y1, "301508", "10", 18 * s)
+    box(a, x0, y0, x0 + 8 * s, y1, BLUE, "00")
+    for i, l in ipairs(lines) do
+        text(a, s, x0 + 36 * s, y0 + (20 + 52 * (i - 1) + 26) * s, 4, l[2] or 34, l[3] or WHITE, l[1], l[4])
+    end
+    extra.res_x, extra.res_y, extra.data = w, h, a.text
+    extra:update()
+end
+
+local function hide_extra()
+    if extra.data ~= "" then extra.data = ""; extra:remove() end
+    unbind_extra()
+end
+
+local function do_skip()
+    local r = skip_range
+    if not r then return end
+    skipped[r.s] = true
+    mp.commandv("seek", tostring(r.e), "absolute")
+    mp.osd_message(r.label == "recap" and "Recap skipped" or "Intro skipped", 2)
+    hide_extra()
+end
+
+local function go_next()
+    hide_extra()
+    if segs then segs.next = nil end
+    nxt = nil
+    mp.commandv("script-message", "streaminc", "next")
+end
+
+local function keep_watching()
+    if nxt then nxt.dismissed = true end
+    hide_extra()
+end
+
+mp.add_periodic_timer(0.25, function()
+    if not segs or live then return end
+    local pos = mp.get_property_number("time-pos")
+    local dur = mp.get_property_number("duration")
+    if not pos then return end
+    if osd.open or menu_state then hide_extra(); return end     -- the bar and the menus keep the remote
+    local paused = mp.get_property_bool("pause", false)
+    -- the intro / the recap
+    local hit = nil
+    for _, r in ipairs(segs.ranges or {}) do
+        if pos >= r.s and pos < r.e - 1 and not skipped[r.s] then hit = r end
+    end
+    if hit and segs.mode == "auto" and not paused then
+        skip_range = hit
+        do_skip()
+        return
+    end
+    if hit and segs.mode == "button" then
+        if skip_range ~= hit then skip_range, skip_at = hit, mp.get_time() end
+        if mp.get_time() - skip_at < 10 or paused then
+            card({{(hit.label == "recap" and "⏭  Skip recap" or "⏭  Skip intro"), 36, WHITE, true},
+                  {"OK to skip", 26, MUTED}})
+            bind_extra("skip", do_skip)
+        else
+            hide_extra()
+        end
+        return
+    end
+    skip_range = nil
+    -- the credits: Up next with a 10-second countdown (Back: keep watching)
+    if segs.next and segs.autonext and segs.credits and dur and pos >= segs.credits and pos < dur - 2 then
+        nxt = nxt or {left = 10, dismissed = false}
+        if nxt.dismissed then hide_extra(); return end
+        if not paused then nxt.left = nxt.left - 0.25 end
+        if nxt.left <= 0 then go_next(); return end
+        card({{"Up next in " .. math.ceil(nxt.left), 28, BLUE},
+              {segs.next, 36, WHITE, true},
+              {"OK play now   ·   Back keep watching", 26, MUTED}}, true)
+        bind_extra("next", go_next, keep_watching)
+        return
+    end
+    if nxt and segs.credits and pos < segs.credits then nxt = nil end   -- went back before the credits
+    hide_extra()
+end)
+
+mp.register_script_message("streaminc-segments", function(json)
+    segs = utils.parse_json(json or "{}")
+    skipped, skip_range, nxt = {}, nil, nil
+end)
+mp.register_event("end-file", function() hide_extra() end)

@@ -39,8 +39,60 @@ FocusScope {
     property bool autoSubsDone: true
     function streamPath() { return (target.burn ? "/stream/burn/" : "/stream/") + target.kind + "/" + target.id }   // Watch & burn: its own stream
 
+    // ---------------------------------------------------------------- skip intro / recap, Up next at the credits
+    // What the bridge knows about this file (the file's chapters, your markers, automatic detection) goes to the
+    // player: the intro is skipped by itself (or a Skip button, Settings → Intros), and at the credits a 10-second
+    // "Up next" card starts the next episode.
+    property var segs: null
+    property var nextEp: null
+    property bool segsSent: false
+    property bool segsRetried: false
+    readonly property string introMode: api.setting("introSkip") || "auto"
+    readonly property bool autoNext: api.setting("autoNext") !== "0"
+    function loadSegments() {
+        var t = target
+        var path = t.kind === "episode" ? "/api/episode/" + t.id + "/segments" + (t.parentTvdbId ? "?tvdb=" + t.parentTvdbId : "")
+                                        : "/api/movie/" + t.id + "/segments"
+        app.get(path, function (r) { if (page.target === t) { segs = r; segsSent = false; sendSegments() } }, function () {})
+        if (t.kind === "episode" && !t.burn)
+            app.get("/api/episode/" + t.id + "/next", function (r) {
+                if (page.target === t) { nextEp = r && r.next && r.next.hasFile ? r.next : null; segsSent = false; sendSegments() }
+            }, function () {})
+    }
+    function sendSegments() {
+        if (segsSent || !segs || !player.running || !(player.duration > 0)) return
+        segsSent = true
+        var d = player.duration
+        var ranges = []
+        if (segs.recap) ranges.push({ s: segs.recap.startMs / 1000, e: segs.recap.endMs / 1000, label: "recap" })
+        if (segs.intro) ranges.push({ s: segs.intro.startMs / 1000, e: segs.intro.endMs / 1000, label: "intro" })
+        var credits = segs.creditsMs ? segs.creditsMs / 1000 : (segs.creditsBeforeEndMs ? d - segs.creditsBeforeEndMs / 1000 : 0)
+        if (!(credits >= 60 && credits < d - 3)) credits = 0
+        var n = nextEp
+        var msg = { ranges: ranges, mode: introMode, autonext: autoNext }
+        if (credits) msg.credits = credits
+        if (n) msg.next = "S" + n.seasonNumber + "E" + n.episodeNumber + (n.title ? "  ·  " + n.title : "")
+        player.command(["script-message-to", "streaminc", "streaminc-segments", JSON.stringify(msg)])
+    }
+    // Half way through a file the bridge hadn't analyzed yet: ask again (its season is usually done by then),
+    // so the credits / Up next work this time already.
+    function retrySegments() {
+        if (segsRetried || !segs || segs.autoDetected || !(player.duration > 0) || player.position < player.duration / 2) return
+        if (segs.creditsMs || segs.creditsBeforeEndMs) return
+        segsRetried = true
+        loadSegments()
+    }
+    function playNextNow() {
+        if (!nextEp) return
+        if (player.duration > 0) api.saveProgress(JSON.stringify(target), player.duration, player.duration)
+        next = nextEp
+        playNext()
+    }
+
     function begin(from) {
         status = "Starting…"
+        segs = null; nextEp = null; segsSent = false; segsRetried = false
+        loadSegments()
         // The subtitle used last time for this title (kept on the bridge) comes along.
         app.get("/api/subtitles/saved/" + target.kind + "/" + target.id, function (r) { launch(from, r && r.saved) },
                 function () { launch(from, null) })
@@ -114,9 +166,10 @@ FocusScope {
     }
     Connections {
         target: player
-        function onChanged() { if (!page.autoSubsDone) page.autoSubtitle(); page.followSelection() }
+        function onChanged() { if (!page.autoSubsDone) page.autoSubtitle(); page.followSelection(); page.sendSegments(); page.retrySegments() }
         function onAsked(what, arg) {
             if (what === "subtitles") page.findSubtitles()
+            else if (what === "next") page.playNextNow()
             else if (what === "pick") page.pickSubtitle(arg)
         }
         function onFinished(reason, position, duration) {

@@ -53,7 +53,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0007 s.0007 t.0000 m.0001 b.0004 os.0001</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0008 s.0008 t.0000 m.0001 b.0004 os.0001</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -334,8 +334,10 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
   <section>
     <h2>Skip intro <span class="badge" id="b-detect">automatic</span></h2>
     <p class="hint">Finds intros and credits by comparing the sound of a season's episodes (and black credit screens),
-      in the background, for seasons you watch and newly downloaded ones. Uses ffmpeg inside this container and only
-      reads your files. Chapters in the file and markers you set on the TV always win.</p>
+      in the background, for the whole library: what you start watching first, new downloads within hours, everything
+      else twice a day; movies get their credits too. Needs only ffmpeg (Chromaprint when ffmpeg has it, else a
+      built-in fingerprint) and only reads your files &mdash; the bridge must see your media folders at the paths in
+      the path mappings below. Chapters in the file and markers you set on the TV always win.</p>
     <div class="grid"><div><label>Automatic intro &amp; credits detection</label>
       <select name="auto_detect"><option value="on">On</option><option value="off">Off</option></select></div></div>
   </section>

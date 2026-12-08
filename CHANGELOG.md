@@ -24,6 +24,28 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0008 s.0008 (2026-12-08): intros skipped and Up next on the TV box, the whole library analyzed by itself
+
+`1.0-v0008.s0008.t0000.m0001.b0004.os0001` — the bridge and the TV box; the apps are unchanged (they get the better detection from the bridge).
+
+- **TV box: intros and recaps are skipped** — the box now uses what the bridge knows (the file's chapters, your
+  markers, automatic detection); before, it didn't ask at all. Settings → Intros, credits & next episode: skipped by
+  themselves (default, "Intro skipped" shows), a Skip button (OK to skip, 10 s), or always played. Go back into an
+  intro on purpose and it plays.
+- **TV box: Up next at the credits** — a card with a 10-second countdown and the next episode's name; OK plays it
+  now, Back keeps watching the credits. The episode you leave counts as watched. A file the bridge hadn't analyzed
+  yet is asked about again half way, so the credits work on the first watch too.
+- **Detection works with any ffmpeg** (bridge): without Chromaprint (most ffmpeg builds outside the Docker image,
+  e.g. in an LXC) detection used to switch itself off silently. Now a built-in fingerprint (numpy only, matched at
+  4 sub-phases so frames of different files line up) is used instead; tested on lossy MP3 copies too.
+- **The whole library, automatically** (bridge): 5 minutes after start and then twice a day every season and movie
+  is queued; what you start watching jumps ahead, new downloads within 3 hours, the rest at the lowest priority.
+  Settings → Intros… → "Find intros & credits for the whole library now" does it at once.
+- **Short seasons**: a season with one or two episodes is compared with the episodes of the seasons next to it.
+- **Movies get their credits** (the long dark ending, last 15 minutes, keyframes only so it's quick).
+- **Shows what's wrong**: the TV box page shows the bridge's progress (files known, what it's working on, waiting)
+  and a warning when the bridge can't open your files (e.g. a missing path mapping) instead of failing silently.
+
 ## 1.0 · v.0007 s.0007 b.0004 (2026-12-07): a new TV box home — what's hot first, what's coming, no empty tiles
 
 `1.0-v0007.s0007.t0000.m0001.b0004.os0001` — the bridge and the TV box; the apps are unchanged (they get the new
