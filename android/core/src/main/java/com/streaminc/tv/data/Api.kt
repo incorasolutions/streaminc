@@ -161,6 +161,9 @@ class Api(private val prefs: Prefs) {
     /** kind = "movie" or "tv" (TMDB ids). */
     suspend fun meta(kind: String, tmdbId: Int) = call("GET", "/api/meta/$kind/$tmdbId", Meta.serializer())
     suspend fun person(id: Int) = call("GET", "/api/person/$id", PersonDetail.serializer())
+    suspend fun collection(id: Int) = call("GET", "/api/collection/$id", CollectionPage.serializer())
+    /** Get the missing films of a collection (added to Radarr and searched for). */
+    suspend fun collectionGet(id: Int) = call("POST", "/api/collection/$id/get", CollectionGot.serializer())
     /** Raw text of an online subtitle (UTF-8 SRT, converted by the bridge). */
     suspend fun subtitleText(id: String): String = withContext(Dispatchers.IO) {
         val req = Request.Builder().url("$baseUrl/api/subtitles/file/$id").header("X-Api-Key", apiKey).build()

@@ -126,6 +126,7 @@ class PhoneState(val api: Api, val prefs: Prefs, val nav: NavHostController) {
     fun open(item: MediaItem) {
         when {
             item.type == "movie" -> (item.id ?: item.tmdbId)?.let { nav.navigate("movie/$it") }
+            item.type == "collection" -> (item.id ?: item.tmdbId)?.let { nav.navigate("collection/$it") }
             item.id != null -> nav.navigate("series/${item.id}")
             item.tmdbId != null -> nav.navigate("series-tmdb/${item.tmdbId}")
         }
@@ -188,6 +189,7 @@ fun StreamincPhone() {
             composable("music-now") { NowPlayingScreen(app) }
             composable("profiles") { ManageProfilesScreen(app) }
             composable("person/{id}") { PersonScreen(app, it.arguments!!.getString("id")!!.toInt()) }
+            composable("collection/{id}") { CollectionScreen(app, it.arguments!!.getString("id")!!.toInt()) }
             composable("music-discover/{id}") { DiscoverPlaylistScreen(app, it.arguments!!.getString("id")!!) }
             composable("music-catalog/{id}") { CatalogArtistScreen(app, it.arguments!!.getString("id")!!) }
             composable("music-find/{q}") { MusicFindScreen(app, it.arguments?.getString("q")?.takeIf { q -> q != "_" } ?: "") }

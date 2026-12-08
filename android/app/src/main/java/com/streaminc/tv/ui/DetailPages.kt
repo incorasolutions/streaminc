@@ -363,6 +363,92 @@ private fun SimilarRow(app: AppState, kind: String, tmdbId: Int?) {
     }
 }
 
+/** "Mission: Impossible Collection · 5 of 8 on your server": the other films, and the whole collection's page. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun CollectionRow(app: AppState, meta: Meta?, tmdbId: Int?) {
+    val cid = meta?.collectionId ?: return
+    val c = rememberRow(app, "collection:$cid") { app.api.collection(cid) } ?: return
+    val others = c.items.filter { it.tmdbId != tmdbId }
+    if (others.isEmpty()) return
+    DetailShelf(c.title) {
+        LazyRow(Modifier.focusRestorer(), contentPadding = PaddingValues(horizontal = 64.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            item {
+                LandscapeCard(image = c.fanart ?: c.poster, title = "The whole collection", caption = c.caption,
+                    badge = if (c.missing.isNotEmpty()) "${c.missing.size} missing" else "✓ complete",
+                    width = 300.dp) { app.openCollection(cid) }
+            }
+            items(others.size) { i -> CaptionedPoster(others[i]) { app.open(others[i]) } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- collection
+
+/** A collection's page: every film in order, which are here, and "Get the N missing" in one go. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun CollectionScreen(app: AppState, id: Int) {
+    var version by remember { mutableStateOf(0) }
+    val loaded = rememberLoad(id, version) { app.api.collection(id) }
+    LoadView(loaded) { c ->
+        val first = remember { FocusRequester() }
+        val scope = rememberCoroutineScope()
+        var busy by remember { mutableStateOf(false) }
+        AppBackground {
+            c.fanart?.let {
+                AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(420.dp))
+                Box(Modifier.fillMaxWidth().height(420.dp).background(Brush.verticalGradient(0f to Navy950.copy(alpha = 0.35f), 1f to Navy950)))
+            }
+            MinimalScroll {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 220.dp)) {
+                    item {
+                        Column(Modifier.padding(start = 64.dp, top = 120.dp, end = 64.dp)) {
+                            Text(c.title, fontSize = 38.sp, fontWeight = FontWeight.Bold, color = TextHi)
+                            Text(c.caption, color = Gold, fontSize = 15.sp)
+                            Spacer(Modifier.height(12.dp))
+                            if (c.overview.isNotBlank()) Text(c.overview, color = TextBody, fontSize = 14.sp, lineHeight = 21.sp,
+                                maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.7f))
+                            Spacer(Modifier.height(16.dp))
+                            if (c.missing.isNotEmpty() && app.requestsEnabled) {
+                                PrimaryButton(onClick = {
+                                    if (!busy) { busy = true; scope.launch {
+                                        runCatching { app.api.collectionGet(id) }
+                                            .onSuccess { r -> app.toast(if (r.requested.isEmpty()) "Nothing to get" else "Getting " + r.requested.joinToString(", ")); app.invalidateHome(); version++ }
+                                            .onFailure { e -> app.toast(e.message ?: "Couldn't get them") }
+                                        busy = false
+                                    } }
+                                }, modifier = Modifier.focusRequester(first)) {
+                                    Text(if (busy) "Asking…" else "↓  Get the ${c.missing.size} missing")
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        DetailShelf("Films") {
+                            LazyRow(Modifier.focusRestorer(), contentPadding = PaddingValues(horizontal = 64.dp, vertical = 18.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                items(c.items.size) { i ->
+                                    val it = c.items[i]
+                                    Column(Modifier.width(132.dp)) {
+                                        PosterTile(it, (if (i == 0 && (c.missing.isEmpty() || !app.requestsEnabled)) Modifier.focusRequester(first) else Modifier).width(132.dp)) { app.open(it) }
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(it.title ?: "", color = TextHi, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(it.caption ?: listOfNotNull(it.year?.toString(), if (it.hasFile) "● on your server" else if (it.inLibrary) "wanted" else null).joinToString(" · "),
+                                            color = if (it.hasFile) Accent else Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        InitialFocus(first)
+    }
+}
+
 /** Poster with title and year underneath (Plex-style tile). */
 @Composable
 fun CaptionedPoster(item: MediaItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -649,6 +735,7 @@ fun MovieScreen(app: AppState, tmdbId: Int) {
                     }
                     item { CastRow(app, meta) }
                     item { TrailerRow(meta?.trailers ?: emptyList()) }
+                    item { CollectionRow(app, meta, tmdbId) }
                     item { SimilarRow(app, "movie", tmdbId) }
                     item { CastCrewWorkRow(app, meta, tmdbId) }
                     item { CompanyRow(app, "movie", meta, tmdbId) }

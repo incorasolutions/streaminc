@@ -247,6 +247,7 @@ EDITABLE: dict[str, tuple[str, str]] = {
 HOME_ROWS: dict[str, str] = {
     "just_arrived": "Just arrived (new on your server, marked NEW)",
     "this_week": "This week (episodes and movies coming in the next 7 days)",
+    "collections": "Complete the collection (films missing from collections you've started)",
     "top10": "Top 10 today",
     "top10_series": "Top 10 series today",
     "cinemas": "In cinemas now",

@@ -125,6 +125,7 @@ fun MovieScreen(app: PhoneState, tmdbId: Int) {
                 }
             }
             item { CastCrewSection(app, "movie", tmdbId) }
+            item { CollectionSection(app, tmdbId) }
         }
     }
 }

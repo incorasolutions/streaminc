@@ -1,6 +1,18 @@
 package com.streaminc.tablet
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.aspectRatio
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,6 +118,58 @@ fun PersonScreen(app: PhoneState, id: Int) {
                     modifier = Modifier.padding(16.dp))
             }
             item { PosterRow(app, "Known for", null, p.knownFor) }
+        }
+    }
+}
+
+
+/** On a movie's page: the other films of its collection, and the whole collection's page (tap the header). */
+@Composable
+fun CollectionSection(app: PhoneState, tmdbId: Int) {
+    val metaLoad = rememberLoad("movie", tmdbId) { app.api.meta("movie", tmdbId) }
+    val cid = (metaLoad.first as? Load.Ok)?.value?.collectionId ?: return
+    val load = rememberLoad("collection", cid) { app.api.collection(cid) }
+    val c = (load.first as? Load.Ok)?.value ?: return
+    val others = c.items.filter { it.tmdbId != tmdbId }
+    if (others.isEmpty()) return
+    Column(Modifier.clickable { app.nav.navigate("collection/$cid") }) {
+        PosterRow(app, c.title + "  ›", c.caption + if (c.missing.isNotEmpty()) " · ${c.missing.size} missing" else "", others)
+    }
+}
+
+/** A collection: its films in order, which are on your server, and "Get the N missing" in one go. */
+@Composable
+fun CollectionScreen(app: PhoneState, id: Int) {
+    var version by remember { mutableIntStateOf(0) }
+    val load = rememberLoad(id, version) { app.api.collection(id) }
+    val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    LoadView(load) { c ->
+        LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 7f).background(Navy800)) {
+                    AsyncImage(app.api.assetUrl(c.fanart ?: c.poster), c.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Navy900)))
+                    Text("‹", fontSize = 30.sp, modifier = Modifier.clickable { app.nav.popBackStack() }.padding(12.dp))
+                }
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text(c.title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text(c.caption, color = Accent, fontSize = 13.sp)
+                    if (c.overview.isNotBlank()) Text(c.overview, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 6,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
+                    if (c.missing.isNotEmpty() && app.features.requests) Button(onClick = {
+                        if (!busy) { busy = true; scope.launch {
+                            note = runCatching { app.api.collectionGet(id) }.fold(
+                                { r -> if (r.requested.isEmpty()) "Nothing to get" else "Getting " + r.requested.joinToString(", ") },
+                                { e -> e.message ?: "Couldn't get them" })
+                            busy = false; version++
+                        } }
+                    }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text(if (busy) "Asking…" else "↓  Get the ${c.missing.size} missing") }
+                    note?.let { Text(it, color = Accent, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
+                }
+            }
+            item { PosterRow(app, "Films", null, c.items) }
         }
     }
 }

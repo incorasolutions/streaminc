@@ -46,6 +46,7 @@ from . import metastore
 from . import artfill
 from . import activity as actlog
 from . import upcoming
+from . import collections as colls
 from . import burn as burn_mod
 from .prowlarr import Prowlarr, ProwlarrError
 from .deluge import Deluge, DelugeError
@@ -53,7 +54,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0008.s0008.t0000.m0001.b0014.os0007"
+VERSION = "1.0-v0009.s0008.t0000.m0001.b0015.os0007"
 from contextlib import asynccontextmanager
 
 
@@ -498,6 +499,77 @@ async def _none(v):
     return v
 
 
+# ------------------------------------------------------------------ collections
+
+_colls_cache: dict[str, Any] = {"at": 0.0, "rows": []}
+
+
+async def _collection_page(cid: int, library=None) -> dict:
+    coll = await tmdb.get(f"/collection/{cid}", ttl=colls.COLLECTION_TTL)
+    library = library or await discovery.library_index(radarr, sonarr)
+    return colls.page(coll, lambda p: discovery.tmdb_card(p, "movie", library), dt.date.today())
+
+
+async def _collection_rows() -> list[dict]:
+    """Home's "Complete the collection": collections you've started (from Radarr) with films still missing.
+    Rebuilt every 6 hours (and after Get the missing ones); TMDB answers are kept a week."""
+    if time.time() - _colls_cache["at"] < 6 * 3600:
+        return _colls_cache["rows"]
+    rows: list[dict] = []
+    if radarr.enabled and tmdb.enabled:
+        try:
+            movies, library = await asyncio.gather(radarr.get("/movie"), discovery.library_index(radarr, sonarr))
+            have = colls.library_collections(movies or [])
+            ids = sorted(have, key=lambda c: -have[c])[:colls.LOOKUP_MAX]
+            gate = asyncio.Semaphore(6)
+
+            async def one(cid):
+                async with gate:
+                    return await _collection_page(cid, library)
+            pages = [p for p in await asyncio.gather(*(one(c) for c in ids), return_exceptions=True) if isinstance(p, dict)]
+            items = colls.home_row(pages)
+            if items:
+                rows = [{"key": "collections", "title": "Complete the collection",
+                         "subtitle": "Films missing from collections you've started", "style": "wide", "items": items}]
+        except Exception:  # noqa: BLE001 - Home loads without it
+            return _colls_cache["rows"]
+    _colls_cache.update(at=time.time(), rows=rows)
+    return rows
+
+
+@app.get("/api/collection/{cid}", dependencies=auth)
+async def collection(cid: int, request: Request):
+    """A collection's page: its films in order, which are on your server, which are missing."""
+    if not tmdb.enabled:
+        raise HTTPException(404, "Add a free TMDB key on the bridge setup page to see collections")
+    out = await _collection_page(cid)
+    if _is_kids(request):
+        out["items"] = _kids_only(out["items"])
+        out["missing"] = []
+    return out
+
+
+@app.post("/api/collection/{cid}/get", dependencies=can_request)
+async def collection_get(cid: int, request: Request):
+    """Get the missing ones: every released film of the collection that isn't here is added to Radarr and searched
+    for (each shows under your requests like any other). Nothing is ever removed."""
+    if not radarr.enabled or not tmdb.enabled:
+        raise HTTPException(400, "Collections need Radarr and a TMDB key")
+    p = await _collection_page(cid)
+    u = _user(request)
+    got = []
+    for m in p["missing"]:
+        try:
+            await make_request(RequestBody(type="movie", tmdbId=m["tmdbId"], by=(u or {}).get("name") or ""))
+            got.append(m["title"])
+        except HTTPException:
+            continue
+    _colls_cache["at"] = 0
+    if got:
+        actlog.log("bridge", "requests", f"{p['title']}: asked for {len(got)} missing film(s): " + ", ".join(got))
+    return {"requested": got, "title": p["title"]}
+
+
 def _new_badge(series: dict, imp: dict | None) -> str | None:
     """'New · Season 3' when an existing series got episodes in the last 14 days."""
     if not imp or not imp["seasons"]:
@@ -592,8 +664,10 @@ _home_cache: dict[str, tuple[float, dict]] = {}
 async def discover(request: Request, refresh: bool = False):
     if refresh:
         _week_cache["at"] = 0
-    home, week = await asyncio.gather(_discover(refresh), _week_rows())
-    data = _arrange_home({**home, "rows": week + home.get("rows", [])})
+    if refresh:
+        _colls_cache["at"] = 0
+    home, week, coll = await asyncio.gather(_discover(refresh), _week_rows(), _collection_rows())
+    data = _arrange_home({**home, "rows": week + coll + home.get("rows", [])})
     if not _is_kids(request):
         return data
     kids = _kids_only(data)  # Kids accounts: family titles only, empty rows dropped

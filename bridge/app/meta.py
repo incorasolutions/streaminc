@@ -77,6 +77,7 @@ async def movie_meta(tmdb: Tmdb, tmdb_id: int) -> dict:
         "studios": [c["name"] for c in d.get("production_companies", [])][:3],
         "companies": [{"id": c["id"], "name": c.get("name")} for c in d.get("production_companies", []) if c.get("id")][:3],
         "collection": (d.get("belongs_to_collection") or {}).get("name"),
+        "collectionId": (d.get("belongs_to_collection") or {}).get("id"),
         "cast": _cast(credits),
         "crew": _crew(credits, ("Director", "Screenplay", "Writer", "Original Music Composer", "Producer")),
         "trailers": _trailers(d.get("videos")),

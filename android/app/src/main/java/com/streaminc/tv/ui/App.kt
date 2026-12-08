@@ -201,6 +201,7 @@ class AppState(val api: Api, val prefs: Prefs, val nav: NavHostController) {
     fun openSeries(tvdbId: Int) = nav.navigate("series/$tvdbId")
     fun openSeriesByTmdb(tmdbId: Int) = nav.navigate("series-tmdb/$tmdbId")
     fun openPerson(id: Int) = nav.navigate("person/$id")
+    fun openCollection(id: Int) = nav.navigate("collection/$id")
     fun openBrowse(kind: String) = nav.navigate("browse/$kind")
     fun openLive(channelId: String? = null) = nav.navigate(if (channelId == null) "live" else "live/$channelId")
 
@@ -208,6 +209,7 @@ class AppState(val api: Api, val prefs: Prefs, val nav: NavHostController) {
     fun open(item: com.streaminc.tv.data.MediaItem) {
         when {
             item.type == "movie" -> (item.id ?: item.tmdbId)?.let { openMovie(it) }
+            item.type == "collection" -> (item.id ?: item.tmdbId)?.let { openCollection(it) }
             item.id != null -> openSeries(item.id!!)
             item.tmdbId != null -> openSeriesByTmdb(item.tmdbId!!)
         }
@@ -284,6 +286,7 @@ fun StreamincApp() {
                 composable("prepare/{t}") { PrepareScreen(app, AppState.dec(it.arguments?.getString("t"))) }
                 composable("browse/{kind}") { AppFrame(app, "browse") { BrowseScreen(app, it.arguments!!.getString("kind")!!) } }
                 composable("person/{id}") { PersonScreen(app, it.arguments!!.getString("id")!!.toInt()) }
+                composable("collection/{id}") { CollectionScreen(app, it.arguments!!.getString("id")!!.toInt()) }
                 composable("profiles") { ManageProfilesScreen(app) }
                 composable("music") { MusicScreen(app) }
                 composable("music/now") { NowPlayingScreen(app) }

@@ -24,6 +24,23 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0009 b.0015 (2026-12-08): Collections
+
+- **Complete the collection** on Home: collections you've started (at least one film on your server) with films
+  still missing, closest to complete first, e.g. *Mission: Impossible Collection · 5 of 8 on your server*.
+  Which collections you have comes from Radarr; the films, posters and dates from TMDB (kept a week).
+- **A collection's page** (TV, phone, tablet, Windows, Linux, TV box): every film in release order, which are on
+  your server, which are still to come (*Coming 2027-05-21*), and **↓ Get the N missing**. Every missing film
+  that's already out is added to Radarr and searched for, one request each (they show under your requests). Films
+  not out yet are never asked for, and nothing is ever removed.
+- **On a movie's page**: a row with the rest of its collection, led by *The whole collection* (*2 missing* /
+  *✓ complete*), which opens the page.
+- Who can use **Get the missing**: like any request (not Kids profiles, not watch-only accounts). Logged in the
+  activity log.
+- **Control → Home rows**: *Complete the collection* can be moved or hidden like the others.
+- TV box tests: the remote-driven walk-through now runs to its end (it stopped at 90 s before), and checks the
+  collection page too.
+
 ## 1.0 · b.0014 os.0007 (2026-12-08): Just arrived and This week on Home, NEW badges
 
 - **Just arrived** (first on Home): episodes and movies that came to your server in the last 3 days, one card per

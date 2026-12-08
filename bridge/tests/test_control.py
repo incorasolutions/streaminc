@@ -60,9 +60,9 @@ def test_home_rows_order_and_hidden():
     s = cfg.Settings()
     cfg.apply(s, {"home_rows": "radarr, -top10,gems"})
     # rows not mentioned keep their default place (Just arrived and This week come first)
-    assert s.home_rows.startswith("just_arrived,this_week,radarr,-top10,gems,top10_series,") and s.home_rows.count(",") == len(cfg.HOME_ROWS) - 1
+    assert s.home_rows.startswith("just_arrived,this_week,collections,radarr,-top10,gems,top10_series,") and s.home_rows.count(",") == len(cfg.HOME_ROWS) - 1
     # an order saved before a new row existed: the new row lands next to its default neighbour
-    assert [k for k, _ in cfg.home_rows("top10,cinemas,gems")][:5] == ["just_arrived", "this_week", "top10", "cinemas", "gems"]
+    assert [k for k, _ in cfg.home_rows("top10,cinemas,gems")][:5] == ["just_arrived", "this_week", "collections", "top10", "cinemas"]
     cfg.apply(s, {"home_rows": ",".join(cfg.HOME_ROWS)})
     assert s.home_rows == ""                                    # the default is stored as empty
     with pytest.raises(ValueError):

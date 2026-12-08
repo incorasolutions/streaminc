@@ -92,7 +92,7 @@ def meta(kind: str, tmdb: int):
             "trailers": [{"key": "vKQi3bBA1y8", "name": "Official Trailer", "type": "Trailer"}],
             "companies": [{"id": 79, "name": "Village Roadshow", "network": False}],
             "releaseDate": "1999-03-31", "studios": ["Warner Bros."], "imdbId": "tt0133093",
-            "tmdbRating": 8.2, "voteCount": 25000,
+            "tmdbRating": 8.2, "voteCount": 25000, "collection": "The Matrix Collection", "collectionId": 2344,
             "ratings": [{"source": "imdb", "label": "IMDb", "value": 8.7, "display": "8.7"},
                         {"source": "tomatoes", "label": "Rotten Tomatoes", "value": 88, "display": "88%"}]}
 
@@ -384,6 +384,22 @@ def music_stream(sid: str):
 @app.get("/music/cover/{cid}")
 def music_cover(cid: str, size: int = 300):
     return Response(png(8, 8, COLORS[2]), media_type="image/png")
+
+
+@app.get("/api/collection/{cid}")
+def collection(cid: int):
+    films = [{**MOVIES[0], "tmdbId": 603, "id": 603}, {**MOVIES[1], "title": "The Matrix Reloaded", "tmdbId": 604, "id": 604, "hasFile": False},
+             {**MOVIES[2], "title": "The Matrix Resurrections", "tmdbId": 624860, "id": 624860, "hasFile": False, "caption": "Coming 2027-01-01"}]
+    missing = [] if STATE.get("collection_got") else [{"tmdbId": 604, "title": "The Matrix Reloaded"}]
+    return {"type": "collection", "id": cid, "tmdbId": cid, "title": "The Matrix Collection", "overview": "Neo.",
+            "poster": "/img/1.png", "fanart": "/img/2.png", "have": 1, "total": 2, "caption": "1 of 2 on your server",
+            "items": films, "missing": missing}
+
+
+@app.post("/api/collection/{cid}/get")
+def collection_get(cid: int):
+    STATE["collection_got"] = True
+    return {"requested": ["The Matrix Reloaded"], "title": "The Matrix Collection"}
 
 
 @app.get("/_state")

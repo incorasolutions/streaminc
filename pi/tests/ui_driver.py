@@ -95,6 +95,14 @@ def focus_in_top_bar():
     return False
 
 
+def explore_columns():
+    pg = nav.property("currentItem")
+    for f in pg.findChildren(QObject):
+        if f.metaObject().className().startswith("QQuickGridView"):
+            return max(1, int(f.property("width") // f.property("cellWidth")))
+    return 1
+
+
 def explore_index():
     pg = nav.property("currentItem")
     for f in pg.findChildren(QObject):
@@ -291,7 +299,7 @@ steps = [
     (1500, lambda: (check("more titles loaded", len(var(nav.property("currentItem").property("items"))) > 23,
                           len(var(nav.property("currentItem").property("items")))),
                     check("still down the page, not back at the top", explore_index() >= 14, explore_index()),
-                    key(Qt.Key_Up, 3))),
+                    key(Qt.Key_Up, explore_index() // explore_columns()))),                                      # up to the first row
     (800, lambda: key(Qt.Key_Return)),                                                                          # back on the first row: OK
     # down onto the rows while the cast & crew rows are still on their way (they rebuild the rows when they come)
     (900, lambda: key(Qt.Key_Down, 3)),
@@ -300,7 +308,7 @@ steps = [
     (0, lambda: key(Qt.Key_Up, 12)),
     (900, lambda: (check("title from what to watch", page() == "DetailsPage", page()),
                     check("rows after cast & crew", [r.toVariant()["title"] if hasattr(r, "toVariant") else r["title"] for r in var(nav.property("currentItem").property("rows"))][:4]
-                          == ["Trailers & extras  ·  YouTube", "More like this", "More from this cast & crew", "More from Village Roadshow"],
+                          == ["Trailers & extras  ·  YouTube", "The Matrix Collection", "More like this", "More from this cast & crew"],
                           [r["title"] for r in var(nav.property("currentItem").property("rows"))]),
                     check("reviews", len(var(nav.property("currentItem").property("reviewList"))) == 1, ""),
                     key(Qt.Key_Down, 2))),
@@ -310,6 +318,13 @@ steps = [
     (0, lambda: key(Qt.Key_Up, 12)),                                                                      # all the way back up
     (900, lambda: (shot("27-details-top"), check("back at the top: the title is in view", page_scroll() == 0, page_scroll()))),
     (0, lambda: check("pictures kept on the box", len(os.listdir(box_cache.img_dir)) >= 5, len(os.listdir(box_cache.img_dir)))),
+    # Collections: the page, its films, and Get the missing ones (the Main profile may download)
+    (0, lambda: qml("void app.push('CollectionPage.qml', {collectionId: 2344})")),
+    (1500, lambda: (check("collection page", page() == "CollectionPage" and len(var(cur("c"))["items"]) == 3, page()),
+                    shot("28-collection"), key(Qt.Key_Return))),
+    (1500, lambda: (check("missing film asked for", state().get("collection_got") is True, state().get("collection_got")),
+                    check("nothing missing any more", var(cur("c"))["missing"] == [], var(cur("c"))["missing"]),
+                    key(Qt.Key_Escape))),
     (800, lambda: app.quit()),
 ]
 
@@ -329,7 +344,7 @@ def run(i=0):
 
 
 run()
-QTimer.singleShot(90000, app.quit)
+QTimer.singleShot(170000, app.quit)   # the whole run, every step (was cut short at 90 s)
 app.exec()
 player.stop()
 relay.stop()

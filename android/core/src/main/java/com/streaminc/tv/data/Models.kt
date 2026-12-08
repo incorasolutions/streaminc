@@ -87,6 +87,27 @@ data class DiscoverRow(
     val items: List<MediaItem> = emptyList(),
 )
 
+/** A collection's page: its films in release order, how many are on the server, what's missing. */
+@Serializable
+data class CollectionPage(
+    val id: Int,
+    val title: String = "",
+    val overview: String = "",
+    val poster: String? = null,
+    val fanart: String? = null,
+    val have: Int = 0,
+    val total: Int = 0,
+    val caption: String = "",
+    val items: List<MediaItem> = emptyList(),
+    val missing: List<MissingFilm> = emptyList(),
+)
+
+@Serializable
+data class MissingFilm(val tmdbId: Int, val title: String? = null)
+
+@Serializable
+data class CollectionGot(val requested: List<String> = emptyList(), val title: String = "")
+
 @Serializable
 data class Similar(val items: List<MediaItem> = emptyList())
 
@@ -171,6 +192,8 @@ data class Meta(
     val voteCount: Int? = null,
     val studios: List<String> = emptyList(),
     val collection: String? = null,
+    /** TMDB collection id: "Part of the … Collection" opens its page. */
+    val collectionId: Int? = null,
     val status: String? = null,
     val seasons: Int? = null,
     val nextEpisode: String? = null,

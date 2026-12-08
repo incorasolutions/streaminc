@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-const val APP_VERSION = "1.0-v0008.s0008.t0000.m0001.b0014.os0007"
+const val APP_VERSION = "1.0-v0009.s0008.t0000.m0001.b0015.os0007"
 
 val Navy950 = Color(0xFF060C1C)
 val Navy900 = Color(0xFF0A1530)
@@ -94,6 +94,7 @@ sealed interface Route {
     data object NowPlaying : Route
     data class Live(val channelId: String) : Route
     data class Person(val id: Int) : Route
+    data class Collection(val id: Int) : Route
     data object Profiles : Route
     data class DiscoverPlaylist(val id: String) : Route
     data class CatalogArtist(val id: String) : Route
@@ -159,6 +160,7 @@ class DesktopState(val api: Api, val prefs: Prefs) {
     fun open(item: MediaItem) {
         when {
             item.type == "movie" -> (item.id ?: item.tmdbId)?.let { go(Route.Movie(it)) }
+            item.type == "collection" -> (item.id ?: item.tmdbId)?.let { go(Route.Collection(it)) }
             item.id != null -> go(Route.Series(item.id!!, false))
             item.tmdbId != null -> go(Route.Series(item.tmdbId!!, true))
         }
@@ -205,6 +207,7 @@ fun StreamincDesktop(app: DesktopState) {
             Route.NowPlaying -> NowPlayingScreen(app)
             is Route.Live -> LivePlayerScreen(app, r.channelId)
             is Route.Person -> PersonScreen(app, r.id)
+            is Route.Collection -> CollectionScreen(app, r.id)
             Route.Profiles -> ManageProfilesScreen(app)
             is Route.DiscoverPlaylist -> DiscoverPlaylistScreen(app, r.id)
             is Route.CatalogArtist -> CatalogArtistScreen(app, r.id)

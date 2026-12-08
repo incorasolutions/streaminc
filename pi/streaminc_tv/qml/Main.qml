@@ -44,6 +44,7 @@ Window {
 
         function openItem(item) {
             if (!item) return
+            if (item.type === "collection") { push("CollectionPage.qml", { collectionId: item.id || item.tmdbId || 0 }); return }
             if (item.type === "series" || item.tvdbId && !item.type) push("DetailsPage.qml", { kind: "series", tvdbId: item.tvdbId || 0, tmdbId: item.tmdbId || 0 })
             else push("DetailsPage.qml", { kind: "movie", tmdbId: item.tmdbId || item.id || 0 })
         }

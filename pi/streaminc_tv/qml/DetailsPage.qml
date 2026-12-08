@@ -104,6 +104,13 @@ FocusScope {
         var tr = (m.trailers || []).map(function (t) { return { key: t.key, title: t.name || "Trailer", sub: (t.type || "Video") + " · YouTube", fanart: t.thumb || ("https://img.youtube.com/vi/" + t.key + "/hqdefault.jpg"), tmdbId: -1 } })
         if (tr.length) setRow(0, "Trailers & extras  ·  YouTube", tr, { wide: true, trailers: true })
         app.get("/api/similar/" + tmdbKind + "/" + id, function (r) { setRow(1, "More like this", r.items) }, function () {})
+        // the rest of its collection, led by the collection itself (OK = its page: Get the missing ones)
+        if (kind === "movie" && m.collectionId) app.get("/api/collection/" + m.collectionId, function (c) {
+            var head = { type: "collection", id: c.id, tmdbId: -2, title: "The whole collection", poster: c.poster, fanart: c.fanart,
+                         caption: c.caption, badge: c.missing.length ? c.missing.length + " missing" : "✓ complete" }
+            var films = (c.items || []).filter(function (x) { return x.tmdbId !== id })
+            if (films.length) setRow(0.5, c.title, [head].concat(films))
+        }, function () {})
         // the director's / creator's and the main actors' other work, merged so every name shows early
         var crewLead = (m.crew || []).filter(function (c) { return c.role === "Director" || c.role === "Creator" })[0]
         var who = (crewLead ? [crewLead] : []).concat((m.cast || []).slice(0, 3))

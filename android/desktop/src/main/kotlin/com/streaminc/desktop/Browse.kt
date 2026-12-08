@@ -359,6 +359,7 @@ fun MovieScreen(app: DesktopState, tmdbId: Int) {
                 }
             }
             item { CastCrewSection(app, "movie", tmdbId) }
+            item { CollectionSection(app, tmdbId) }
         }
     }
 }
