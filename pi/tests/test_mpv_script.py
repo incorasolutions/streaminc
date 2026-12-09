@@ -18,7 +18,9 @@ mp.create_osd_overlay = function()
     function o:remove() end
     return o
 end
-mp.get_opt = function() return nil end
+mp.get_opt = function(k) return py.opt(k) end
+mp.observe_property = function(name, kind, fn) py.observe(name, fn) end
+mp.set_property_bool = function(k, v) py.setp(k, v) end
 mp.get_time = function() return py.clock() end
 mp.get_property_number = function(k, d) local v = py.prop(k); if v == nil then return d end; return v end
 mp.get_property_bool = function(k, d) local v = py.prop(k); if v == nil then return d end; return v end
@@ -51,7 +53,8 @@ package.preload["mp.assdraw"] = function() return assdraw end
 
 
 class FakeMpv:
-    def __init__(self):
+    def __init__(self, opts=None):
+        self.opts, self.observed = opts or {}, {}
         self.lua = lupa.LuaRuntime(unpack_returned_tuples=True)
         self.now, self.props, self.cmds, self.notes = 0.0, {"pause": False}, [], []
         self.bindings, self.messages, self.timers, self.timeouts, self.keys = {}, {}, [], [], {}
@@ -69,6 +72,9 @@ class FakeMpv:
             "cmd": self.cmds.append, "note": self.notes.append,
             "timer": lambda iv, fn: self.timers.append((iv, fn)),
             "timeout": self.timeouts.append,
+            "opt": lambda k: self.opts.get(k),
+            "observe": lambda name, fn: self.observed.__setitem__(name, fn),
+            "setp": lambda k, v: self.props.__setitem__(k, v),
             "key": lambda name, fn: self.keys.__setitem__(name, fn),
             "bind": lambda name, fn: self.bindings.__setitem__(name, fn),
             "unbind": lambda name: self.bindings.pop(name, None),
@@ -207,3 +213,20 @@ def test_sleep_timer_end_and_off():
     m.remote("streaminc-menu-DOWN")
     m.remote("streaminc-menu-ENTER")
     assert m.cmds[-1] == "script-message streaminc sleep off" and m.notes[-1] == "Sleep timer: Off"
+
+
+
+def test_waits_for_the_tv_refresh_rate():
+    """Refresh rate matching on: once the frame rate is known mpv pauses, asks streaminc, and plays on its answer."""
+    m = FakeMpv({"streaminc-rate": "yes"})
+    m.observed["container-fps"](None, 23.976)
+    assert m.props["pause"] is True and m.cmds == ["script-message streaminc rate 23.9760"]
+    m.observed["container-fps"](None, 23.976)                   # once per file
+    assert len(m.cmds) == 1
+    m.messages["streaminc-rate-done"]()
+    assert m.props["pause"] is False
+    m = FakeMpv({"streaminc-rate": "yes"})                      # streaminc never answers: plays on after 8 s
+    m.observed["container-fps"](None, 25.0)
+    m.fire_timeouts()
+    assert m.props["pause"] is False
+    assert "container-fps" not in FakeMpv().observed            # off: nothing asked

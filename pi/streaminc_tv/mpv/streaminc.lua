@@ -715,3 +715,25 @@ mp.register_script_message("streaminc-segments", function(json)
     skipped, skip_range, nxt = {}, nil, nil
 end)
 mp.register_event("end-file", function() hide_extra() end)
+
+-- the TV's refresh rate follows the film (Control → TV boxes): once per file, as soon as its frame rate is known,
+-- wait (paused) while streaminc switches the TV and the TV shows a picture again; at most 8 s
+if mp.get_opt("streaminc-rate") == "yes" then
+    local asked, waiting, safety = false, false, nil
+    local function go_on()
+        if safety then safety:kill(); safety = nil end
+        if waiting then waiting = false; mp.set_property_bool("pause", false) end
+    end
+    mp.register_script_message("streaminc-rate-done", go_on)
+    mp.register_event("file-loaded", function() asked = false end)
+    mp.observe_property("container-fps", "number", function(_, fps)
+        if asked or not fps or fps <= 0 then return end
+        asked = true
+        if not mp.get_property_bool("pause", false) then
+            waiting = true
+            mp.set_property_bool("pause", true)
+        end
+        safety = mp.add_timeout(8, go_on)
+        mp.commandv("script-message", "streaminc", "rate", string.format("%.4f", fps))
+    end)
+end

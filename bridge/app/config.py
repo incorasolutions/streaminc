@@ -151,6 +151,7 @@ class Settings:
     box_details_days: int = field(default_factory=lambda: int(_env("BOX_DETAILS_DAYS", "3")))
     box_screensaver: int = field(default_factory=lambda: int(_env("BOX_SCREENSAVER", "10")))
     box_sleep_tv: str = field(default_factory=lambda: _env("BOX_SLEEP_TV", "standby"))
+    box_refresh: str = field(default_factory=lambda: _env("BOX_REFRESH", "match"))
     # Home's Discover rows: their order, "-key" = hidden (empty: the default order, all shown)
     home_rows: str = field(default_factory=lambda: _env("HOME_ROWS", ""))
 
@@ -243,6 +244,7 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "box_details_days": ("BOX_DETAILS_DAYS", "num"),
     "box_screensaver": ("BOX_SCREENSAVER", "num"),
     "box_sleep_tv": ("BOX_SLEEP_TV", "choice"),
+    "box_refresh": ("BOX_REFRESH", "choice"),
     "home_rows": ("HOME_ROWS", "rows"),
 }
 
@@ -309,7 +311,7 @@ CHOICES: dict[str, tuple[str, ...]] = {"pair_outside": ("invited", "everyone", "
                                       "app_updates_source": ("both", "bridge", "github", "off"),
                                       "box_protect": ("keep", "on", "off"), "box_protect_restart": ("next", "now"),
                                       "box_screen": ("keep", "auto", "720p", "1080p", "2160p"),
-                                      "box_sleep_tv": ("standby", "keep")}
+                                      "box_sleep_tv": ("standby", "keep"), "box_refresh": ("match", "off")}
 
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/config/settings.json")
 

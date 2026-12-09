@@ -18,6 +18,8 @@ import time
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+from . import display
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -146,6 +148,8 @@ class Player(QObject):
         if slang:                       # the subtitle language from Settings: a matching track in the file is shown
             args.append(f"--slang={slang}")
         self._pending_subs = [tuple(x) for x in json.loads(subs_json or "[]")]
+        if display.ENABLED:             # the TV's refresh rate follows the film (streaminc.lua asks: "rate <fps>")
+            args.append("--script-opts-append=streaminc-rate=yes")
         args.append(url)
         self._launch(args)
 
@@ -163,7 +167,7 @@ class Player(QObject):
         args = self._common(ipc, os.path.join(HERE, "mpv", "live.conf"), hwdec or "no")
         args += [f"--playlist={playlist}", f"--playlist-start={max(0, index)}", "--loop-playlist=inf",
                  f"--video-aspect-override={'16:9' if aspect != 'fit' else 'no'}", "--cache-secs=4",
-                 "--script-opts-append=streaminc-live=yes"]
+                 "--script-opts-append=streaminc-live=yes"] + (["--script-opts-append=streaminc-rate=yes"] if display.ENABLED else [])
         self._pending_subs = []
         self._launch(args)
 
@@ -234,6 +238,15 @@ class Player(QObject):
                 proc.kill()
 
     # ---------------------------------------------------------------- talking to mpv
+
+    def _match_rate(self, fps: str) -> None:
+        """mpv waits (paused) while the TV changes to the film's rate and shows a picture again, then plays."""
+        try:
+            if display.match(float(fps)):
+                time.sleep(2.0)
+        except ValueError:
+            pass
+        self.command(["script-message", "streaminc-rate-done"])
 
     @Slot("QVariantList")
     def command(self, cmd) -> None:
@@ -319,7 +332,9 @@ class Player(QObject):
                 self.command(["sub-add", url, "select" if i == 0 else "auto", title or "subtitle"] + ([lang] if lang else []))
         elif name == "client-message":
             args = ev.get("args") or []
-            if len(args) >= 2 and args[0] == "streaminc":
+            if len(args) >= 3 and args[0] == "streaminc" and args[1] == "rate":
+                threading.Thread(target=self._match_rate, args=(args[2],), daemon=True).start()
+            elif len(args) >= 2 and args[0] == "streaminc":
                 self.asked.emit(str(args[1]), str(args[2]) if len(args) > 2 else "")
         elif name == "end-file":
             r = ev.get("reason") or ""
@@ -332,4 +347,5 @@ class Player(QObject):
                 if reason == "stop":
                     reason = "quit"
                 self.changed.emit()
+                threading.Thread(target=display.restore, daemon=True).start()     # the TV's own refresh rate again
                 self.finished.emit(reason, self._position, self._duration)

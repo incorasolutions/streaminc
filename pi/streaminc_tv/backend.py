@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
 
 from . import cache as cache_mod
+from . import display
 
 from . import VERSION
 from .bridge import Bridge, BridgeError, home_url
@@ -226,6 +227,7 @@ class Backend(QObject):
         cache_mod.IMG_LIMIT = num("cacheGb", 3, 1, 100) * 1024 ** 3
         cache_mod.META_MAX_AGE = num("detailsDays", 3, 1, 60) * 86400
         self._retry = num("retrySeconds", 15, 5, 600)
+        display.ENABLED = c.get("refresh", "match") != "off"     # the TV's refresh rate follows the video
         saver = (num("screensaverMinutes", 10, 0, 240), c.get("sleepTv") if c.get("sleepTv") in ("standby", "keep") else "standby")
         if saver != getattr(self, "_saver", None):
             self._saver = saver

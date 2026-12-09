@@ -24,6 +24,18 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0010 b.0017 (2026-12-09): The TV's refresh rate follows the film
+
+- **Automatic frame rate on the TV box:** when a film, episode or live channel starts, the TV switches to the video's
+  own refresh rate at the same resolution: 23.976, 24, 25, 50 or 59.94 Hz, or twice the video's rate (29.97 →
+  59.94 Hz) when the TV has no exact one. Motion is smooth, with no judder from showing 24 frames a second at 60 Hz.
+  23.976 and 24 are told apart. The player waits, paused, while the TV changes mode (at most 8 seconds). The TV's own
+  rate comes back when playback stops. Trailers and YouTube leave the TV as it is. It uses `wlr-randr`, a new
+  dependency apt installs with the update. In the bridge's **Control → TV boxes → TV refresh rate while a film,
+  episode or channel plays** you can pick "Leave the TV as it is" instead.
+- **HDR:** HDR films and series still play tone-mapped to normal colours (SDR). The kiosk display server (cage, on
+  wlroots 0.18 in Debian 13) can't switch the TV into HDR yet; the setup page says so too.
+
 ## 1.0 · b.0016 (2026-12-09): Screensaver and sleep timer on the TV box; a lighter bridge
 
 - **Screensaver** on the TV box: after a while without the remote, your films and series one by one, films and

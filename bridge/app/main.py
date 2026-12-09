@@ -54,7 +54,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0009.s0008.t0000.m0001.b0016.os0007"
+VERSION = "1.0-v0010.s0008.t0000.m0001.b0017.os0007"
 from contextlib import asynccontextmanager
 
 
@@ -3156,7 +3156,7 @@ async def certificate_ca():
 
 CONTROL = ("pair_outside", "secure_listen", "secure_port", "home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
            "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days",
-           "box_screensaver", "box_sleep_tv")
+           "box_screensaver", "box_sleep_tv", "box_refresh")
 
 
 @app.get("/api/home/rows/default", dependencies=owner)
@@ -3172,7 +3172,8 @@ async def box_control():
             "screen": settings.box_screen,
             "retrySeconds": settings.box_retry_seconds, "cacheGb": settings.box_cache_gb,
             "detailsDays": settings.box_details_days,
-            "screensaverMinutes": settings.box_screensaver, "sleepTv": settings.box_sleep_tv}
+            "screensaverMinutes": settings.box_screensaver, "sleepTv": settings.box_sleep_tv,
+            "refresh": settings.box_refresh}
 
 
 class ActivityBody(BaseModel):
