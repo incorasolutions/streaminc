@@ -177,6 +177,35 @@ Window {
             Timer { id: toastTimer; interval: 4500; onTriggered: toastBox.opacity = 0 }
         }
 
+        // the screensaver (after Control's minutes without the remote; never over a film) and the player's sleep timer
+        property int saverAfter: (api ? api.screensaverMinutes : 0) * 60
+        property string sleeping: ""        // "now" / "end": the player's sleep timer is stopping this one
+        Timer {
+            interval: 5000; repeat: true
+            running: typeof idle !== "undefined" && idle !== null && app.saverAfter > 0
+            onTriggered: if (!idle.saver && (!player.running || player.music) && idle.idleSeconds() >= app.saverAfter) idle.saver = true
+        }
+        Connections {
+            target: player
+            function onChanged() { if (player.running && !player.music && typeof idle !== "undefined" && idle) idle.poke() }
+            function onAsked(what, arg) {
+                if (what !== "sleep") return
+                app.sleeping = arg === "now" || arg === "end" ? arg : ""
+                if (arg === "now") player.stop()
+            }
+            function onFinished(reason) {
+                if (app.sleeping === "now" || (app.sleeping === "end" && reason === "eof")) Qt.callLater(app.goToSleep)
+                else app.sleeping = ""
+            }
+        }
+        function goToSleep() {
+            sleeping = ""
+            toast("☾ Sleep timer: stopped")
+            if (api.sleepTv === "standby") api.tvStandby()
+            if (typeof idle !== "undefined" && idle && saverAfter > 0) idle.saver = true
+        }
+        Screensaver { }
+
         Component.onCompleted: Qt.callLater(start)   // after `app` is visible to every page
     }
 }

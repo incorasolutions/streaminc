@@ -20,7 +20,7 @@ mp.create_osd_overlay = function()
 end
 mp.get_opt = function() return nil end
 mp.get_time = function() return py.clock() end
-mp.get_property_number = function(k) return py.prop(k) end
+mp.get_property_number = function(k, d) local v = py.prop(k); if v == nil then return d end; return v end
 mp.get_property_bool = function(k, d) local v = py.prop(k); if v == nil then return d end; return v end
 mp.get_property = function(k, d) return d end
 mp.get_property_native = function(k, d) return d end
@@ -28,9 +28,15 @@ mp.commandv = function(...) py.cmd(table.concat({...}, " ")) end
 mp.command = function(c) py.cmd(c) end
 mp.osd_message = function(m) py.note(m or "") end
 mp.add_periodic_timer = function(iv, fn) py.timer(iv, fn); return any() end
-mp.add_timeout = function() return setmetatable({}, {__index = function() return function() return false end end}) end
+mp.add_timeout = function(d, fn)
+    local t = {d = d, fn = fn, dead = false}
+    function t:kill() self.dead = true end
+    function t:is_enabled() return not self.dead end
+    py.timeout(t)
+    return t
+end
 mp.add_forced_key_binding = function(key, name, fn) py.bind(name, fn) end
-mp.add_key_binding = function() end
+mp.add_key_binding = function(key, name, fn) py.key(name, fn) end
 mp.remove_key_binding = function(name) py.unbind(name) end
 mp.register_script_message = function(name, fn) py.message(name, fn) end
 local utils = {parse_json = function(s) return py.parse(s) end, format_json = function() return "{}" end}
@@ -48,7 +54,7 @@ class FakeMpv:
     def __init__(self):
         self.lua = lupa.LuaRuntime(unpack_returned_tuples=True)
         self.now, self.props, self.cmds, self.notes = 0.0, {"pause": False}, [], []
-        self.bindings, self.messages, self.timers = {}, {}, []
+        self.bindings, self.messages, self.timers, self.timeouts, self.keys = {}, {}, [], [], {}
         lua = self.lua
 
         def to_lua(v):
@@ -62,6 +68,8 @@ class FakeMpv:
             "clock": lambda: self.now, "prop": lambda k: self.props.get(k),
             "cmd": self.cmds.append, "note": self.notes.append,
             "timer": lambda iv, fn: self.timers.append((iv, fn)),
+            "timeout": self.timeouts.append,
+            "key": lambda name, fn: self.keys.__setitem__(name, fn),
             "bind": lambda name, fn: self.bindings.__setitem__(name, fn),
             "unbind": lambda name: self.bindings.pop(name, None),
             "message": lambda name, fn: self.messages.__setitem__(name, fn),
@@ -86,6 +94,17 @@ class FakeMpv:
     def press(self, key):
         fn = self.bindings[f"streaminc-x-{key}"]
         fn()
+
+    def remote(self, name, n=1):
+        """A key as mpv delivers it to the script's own bindings (the bar, the menus)."""
+        for _ in range(n):
+            self.bindings[name](self.lua.table_from({"event": "press"}))
+            self.now += 1
+
+    def fire_timeouts(self):
+        for t in [t for t in self.timeouts if not t.dead]:
+            t.dead = True
+            t.fn()
 
 
 def test_intro_skipped_by_itself_once():
@@ -151,3 +170,40 @@ def test_no_next_episode_no_card():
     m.segments(ranges=[], mode="auto", credits=100, autonext=True)
     m.tick(110, n=60)
     assert not m.cmds and not m.bindings
+
+
+def sleep_menu(m, steps):
+    """OK (the bar), → to ⚙, OK, ↓ to Sleep timer, OK, ↓ `steps` times, OK."""
+    m.keys["ok"]()
+    m.remote("streaminc-osd-RIGHT", 4)
+    m.remote("streaminc-osd-ENTER")
+    m.remote("streaminc-menu-DOWN", 5)
+    m.remote("streaminc-menu-ENTER")
+    m.remote("streaminc-menu-DOWN", steps)
+    m.remote("streaminc-menu-ENTER")
+
+
+def test_sleep_timer_minutes():
+    m = FakeMpv()
+    m.props.update({"time-pos": 10, "duration": 3000})
+    sleep_menu(m, 2)                                    # 30 minutes
+    assert m.cmds == ["script-message streaminc sleep off"] and m.notes[-1] == "Sleep timer: 30 minutes"
+    assert sorted(t.d for t in m.timeouts if not t.dead and t.d >= 60) == [29 * 60, 30 * 60]
+    m.fire_timeouts()
+    assert m.cmds[-1] == "script-message streaminc sleep now" and any("1 minute" in n for n in m.notes)
+
+
+def test_sleep_timer_end_and_off():
+    m = FakeMpv()
+    m.props.update({"time-pos": 10, "duration": 3000})
+    sleep_menu(m, 6)                                    # at the end of this one
+    assert m.cmds == ["script-message streaminc sleep end"]
+    m.segments(ranges=[], mode="auto", credits=100, next="S1E2", autonext=True)
+    m.tick(101, n=60)                                   # no Up next: the box stops at the end
+    assert m.cmds == ["script-message streaminc sleep end"] and "streaminc-x-ENTER" not in m.bindings
+    m.remote("streaminc-osd-ENTER")                     # the bar is still on ⚙: Settings → Sleep timer → ↓ (wraps to Off)
+    m.remote("streaminc-menu-DOWN", 5)
+    m.remote("streaminc-menu-ENTER")
+    m.remote("streaminc-menu-DOWN")
+    m.remote("streaminc-menu-ENTER")
+    assert m.cmds[-1] == "script-message streaminc sleep off" and m.notes[-1] == "Sleep timer: Off"

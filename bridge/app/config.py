@@ -149,6 +149,8 @@ class Settings:
     box_retry_seconds: int = field(default_factory=lambda: int(_env("BOX_RETRY_SECONDS", "15")))
     box_cache_gb: int = field(default_factory=lambda: int(_env("BOX_CACHE_GB", "3")))
     box_details_days: int = field(default_factory=lambda: int(_env("BOX_DETAILS_DAYS", "3")))
+    box_screensaver: int = field(default_factory=lambda: int(_env("BOX_SCREENSAVER", "10")))
+    box_sleep_tv: str = field(default_factory=lambda: _env("BOX_SLEEP_TV", "standby"))
     # Home's Discover rows: their order, "-key" = hidden (empty: the default order, all shown)
     home_rows: str = field(default_factory=lambda: _env("HOME_ROWS", ""))
 
@@ -239,6 +241,8 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "box_retry_seconds": ("BOX_RETRY_SECONDS", "num"),
     "box_cache_gb": ("BOX_CACHE_GB", "num"),
     "box_details_days": ("BOX_DETAILS_DAYS", "num"),
+    "box_screensaver": ("BOX_SCREENSAVER", "num"),
+    "box_sleep_tv": ("BOX_SLEEP_TV", "choice"),
     "home_rows": ("HOME_ROWS", "rows"),
 }
 
@@ -297,13 +301,15 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
     "secure_port": (8788, 1, 65535, "Secure port your devices use at home"),
     "box_cache_gb": (3, 1, 100, "TV box: picture cache (GB)"),
     "box_details_days": (3, 1, 60, "TV box: keep details (days)"),
+    "box_screensaver": (10, 0, 240, "TV box: screensaver after (minutes, 0 = off)"),
 }
 APP_PLATFORMS = ("tv", "phone", "tablet", "windows", "windowsSetup", "linux", "pi")
 CHOICES: dict[str, tuple[str, ...]] = {"pair_outside": ("invited", "everyone", "nobody"),
                                       "box_os_updates": ("restart", "install", "off"),
                                       "app_updates_source": ("both", "bridge", "github", "off"),
                                       "box_protect": ("keep", "on", "off"), "box_protect_restart": ("next", "now"),
-                                      "box_screen": ("keep", "auto", "720p", "1080p", "2160p")}
+                                      "box_screen": ("keep", "auto", "720p", "1080p", "2160p"),
+                                      "box_sleep_tv": ("standby", "keep")}
 
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/config/settings.json")
 

@@ -24,6 +24,22 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · b.0016 (2026-12-09): Screensaver and sleep timer on the TV box; a lighter bridge
+
+- **Screensaver** on the TV box: after a while without the remote, your films and series one by one, films and
+  series taking turns. Each shows its big picture slowly moving, the poster, the title, year · genres · rating and a
+  few lines of the story. It also shows the time, and the song when music plays. An empty library shows what's
+  popular instead. The first key only closes it. It never shows over a film or series that is playing. Set it in
+  the bridge's **Control → TV boxes → Screensaver after (minutes)**: 10 by default, 0 = off.
+- **Sleep timer** in the box's player: ⚙ Settings → **Sleep timer**: 15, 30, 45 minutes, 1 hour, 1½ hours, or
+  **At the end of this one** (no Up next). A ☾ note on the bar shows it, and a warning comes a minute before the end.
+  When it ends, the box saves where you were, stops, and turns the TV off over HDMI-CEC. **Control → TV boxes → When
+  the player's sleep timer ends** can make it only stop playing instead.
+- **Fix: high CPU on the server since b.0014.** Since b.0014 the bridge asked Sonarr for its last 500 history records
+  together with each record's whole series, which is heavy for Sonarr. When Sonarr was slow to answer, every Home
+  and library load on every device asked again. Now the bridge asks only for the few series that got something new.
+  A slow Sonarr is asked again after 2 minutes, and the collections row after 30 minutes, not on every load.
+
 ## 1.0 · v.0009 b.0015 (2026-12-08): Collections
 
 - **Complete the collection** on Home: collections you've started (at least one film on your server) with films

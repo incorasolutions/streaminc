@@ -54,7 +54,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0009.s0008.t0000.m0001.b0015.os0007"
+VERSION = "1.0-v0009.s0008.t0000.m0001.b0016.os0007"
 from contextlib import asynccontextmanager
 
 
@@ -438,7 +438,7 @@ async def _recent_imports() -> dict[int, dict]:
     out: dict[int, dict] = {}
     try:
         hist = await asyncio.wait_for(sonarr.get("/history", page=1, pageSize=500, sortKey="date", sortDirection="descending",
-                                                 includeEpisode="true", includeSeries="true"), timeout=6)
+                                                 includeEpisode="true"), timeout=6)
         recent = time.time() - 14 * 86400
         records = []
         for r in (hist or {}).get("records", []):
@@ -451,7 +451,8 @@ async def _recent_imports() -> dict[int, dict]:
             season = (r.get("episode") or {}).get("seasonNumber")
             if at >= recent and season:
                 rec["seasons"].add(season)
-    except Exception:  # noqa: BLE001 - the library must load anyway
+    except Exception:  # noqa: BLE001 - the library must load anyway; Sonarr is asked again in 2 minutes, not every call
+        _imports_cache["at"] = time.time() - 180
         return _imports_cache["data"]
     _imports_cache.update(at=time.time(), data=out, records=records)
     return out
@@ -481,7 +482,11 @@ async def _week_rows() -> list[dict]:
         safe(sonarr.get("/calendar", start=start, end=end, unmonitored="false", includeSeries="true"), []) if sonarr.enabled else _none([]),
         safe(radarr.get("/movie"), []) if radarr.enabled else _none([]),
         safe(radarr.get("/calendar", start=start, end=end, unmonitored="false"), []) if radarr.enabled else _none([]))
-    series = {r["seriesId"]: r["series"] for r in records if r.get("series")}
+    # only the few series that got something in the last days (never the whole history's series: heavy for Sonarr)
+    since = now.timestamp() - (upcoming.ARRIVED_DAYS + 1) * 86400
+    sids = list(dict.fromkeys(r["seriesId"] for r in records if _ts(r.get("date")) >= since))[:20]
+    found = await asyncio.gather(*(safe(sonarr.get(f"/series/{sid}"), None) for sid in sids))
+    series = {sid: x for sid, x in zip(sids, found) if isinstance(x, dict)}
     rows = []
     arrived = upcoming.just_arrived(records, series, movies or [], series_card, movie_card, now)
     if arrived:
@@ -531,7 +536,8 @@ async def _collection_rows() -> list[dict]:
             if items:
                 rows = [{"key": "collections", "title": "Complete the collection",
                          "subtitle": "Films missing from collections you've started", "style": "wide", "items": items}]
-        except Exception:  # noqa: BLE001 - Home loads without it
+        except Exception:  # noqa: BLE001 - Home loads without it; tried again in 30 minutes, not on every Home
+            _colls_cache["at"] = time.time() - 6 * 3600 + 1800
             return _colls_cache["rows"]
     _colls_cache.update(at=time.time(), rows=rows)
     return rows
@@ -3149,7 +3155,8 @@ async def certificate_ca():
 # --------------------------------------------------------------------------- Control + activity log
 
 CONTROL = ("pair_outside", "secure_listen", "secure_port", "home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
-           "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days")
+           "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days",
+           "box_screensaver", "box_sleep_tv")
 
 
 @app.get("/api/home/rows/default", dependencies=owner)
@@ -3164,7 +3171,8 @@ async def box_control():
             "protect": settings.box_protect, "protectRestart": settings.box_protect_restart,
             "screen": settings.box_screen,
             "retrySeconds": settings.box_retry_seconds, "cacheGb": settings.box_cache_gb,
-            "detailsDays": settings.box_details_days}
+            "detailsDays": settings.box_details_days,
+            "screensaverMinutes": settings.box_screensaver, "sleepTv": settings.box_sleep_tv}
 
 
 class ActivityBody(BaseModel):

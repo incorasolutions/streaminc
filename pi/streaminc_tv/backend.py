@@ -226,6 +226,10 @@ class Backend(QObject):
         cache_mod.IMG_LIMIT = num("cacheGb", 3, 1, 100) * 1024 ** 3
         cache_mod.META_MAX_AGE = num("detailsDays", 3, 1, 60) * 86400
         self._retry = num("retrySeconds", 15, 5, 600)
+        saver = (num("screensaverMinutes", 10, 0, 240), c.get("sleepTv") if c.get("sleepTv") in ("standby", "keep") else "standby")
+        if saver != getattr(self, "_saver", None):
+            self._saver = saver
+            self.stateChanged.emit()
         # system updates: streamincos reads this file (strictly: mode=restart|install|off, time=HH:MM)
         mode = c.get("osUpdates") if c.get("osUpdates") in ("restart", "install", "off") else None
         at = c.get("osUpdateTime") if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(c.get("osUpdateTime", ""))) else None
@@ -250,6 +254,8 @@ class Backend(QObject):
                     pass
 
     retrySeconds = Property(int, lambda s: s._retry, notify=stateChanged)
+    screensaverMinutes = Property(int, lambda s: s._saver[0], notify=stateChanged)     # 0 = no screensaver
+    sleepTv = Property(str, lambda s: s._saver[1], notify=stateChanged)                # the sleep timer: "standby" the TV too
 
     def _report(self, kind: str, text: str, level: str = "info") -> None:
         """Tell the bridge what the box did by itself (the owner's activity log). Never fails."""
@@ -470,6 +476,18 @@ class Backend(QObject):
             subprocess.Popen(["sudo", "-n", "/usr/bin/systemctl", action], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass
+
+    @Slot()
+    def tvStandby(self):
+        """The sleep timer ended: ask the TV to go to standby over HDMI-CEC (v4l-utils' cec-ctl; best effort)."""
+        if not _on_the_box():
+            return
+        import glob
+        for dev in sorted(glob.glob("/dev/cec[0-9]*")):
+            try:
+                subprocess.Popen(["cec-ctl", "-d", dev, "--to", "0", "--standby"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
 
     @Slot(result=float)
     def now(self) -> float:

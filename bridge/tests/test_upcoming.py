@@ -60,3 +60,46 @@ def test_this_week_soonest_first_one_card_per_series():
     assert [c["title"] for c in out] == ["Andor", "Dune 3", "Severance"]
     assert out[0]["badge"] == "TODAY" and out[0]["caption"] == "Today · S01E03"
     assert out[1]["caption"].endswith("· digital") and "badge" not in out[2]
+
+
+def test_slow_sonarr_history_is_not_asked_again_on_every_call(monkeypatch):
+    """A Sonarr that doesn't answer in time is asked again after a while, not on every Home / library load."""
+    import asyncio
+    from app import main
+    calls = []
+
+    async def slow(path, **params):
+        calls.append(path)
+        raise asyncio.TimeoutError
+    monkeypatch.setattr(main.sonarr, "get", slow)
+    monkeypatch.setitem(main._imports_cache, "at", 0.0)
+    for _ in range(5):
+        asyncio.run(main._recent_imports())
+    assert calls == ["/history"]
+
+
+def test_just_arrived_asks_sonarr_only_for_the_new_series(monkeypatch):
+    import asyncio
+    import time
+    from app import main
+    asked = []
+    iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=30)).isoformat()
+
+    async def get(path, **params):
+        asked.append((path, params.get("includeSeries")))
+        if path == "/history":
+            return {"records": [{"eventType": "downloadFolderImported", "seriesId": 7, "date": iso, "episode": {"seasonNumber": 1, "episodeNumber": 2}},
+                                {"eventType": "downloadFolderImported", "seriesId": 8, "date": old, "episode": {"seasonNumber": 1, "episodeNumber": 1}}]}
+        if path == "/series/7":
+            return {"id": 7, "title": "Seven", "tvdbId": 1, "images": []}
+        return []
+    monkeypatch.setattr(main.sonarr, "get", get)
+    monkeypatch.setattr(main.sonarr, "enabled", True)
+    monkeypatch.setattr(main.radarr, "enabled", False)
+    monkeypatch.setitem(main._imports_cache, "at", 0.0)
+    monkeypatch.setitem(main._week_cache, "at", 0.0)
+    rows = asyncio.run(main._week_rows())
+    assert ("/history", None) in asked and "/series/7" in [p for p, _ in asked] and "/series/8" not in [p for p, _ in asked]
+    assert rows[0]["key"] == "just_arrived" and rows[0]["items"][0]["badge"] == "NEW"
+    assert time.time() - main._week_cache["at"] < 5

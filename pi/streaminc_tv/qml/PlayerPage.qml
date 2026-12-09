@@ -179,7 +179,7 @@ FocusScope {
                 app.send("POST", "/api/burn/" + page.target.kind + "/" + page.target.id + "/finished",
                          { positionMs: Math.round((reason === "eof" ? duration : position) * 1000), durationMs: Math.round(duration * 1000) },
                          function (r) { if (r && r.burned) app.toast("Watched: burned (deleted, nothing kept).") }, function () {})
-            if (reason === "eof" && !page.target.burn) page.upNext()
+            if (reason === "eof" && !page.target.burn && !app.sleeping) page.upNext()
             else if (reason === "error") { app.toast("This file can't be played right now."); app.back() }
             else app.back()
         }

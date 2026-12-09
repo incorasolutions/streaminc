@@ -37,11 +37,12 @@ def _kms_config() -> None:
     os.environ["QT_QPA_EGLFS_KMS_CONFIG"] = path
 
 
-def load(engine, backend, player=None):
+def load(engine, backend, player=None, idle=None):
     """Main.qml with `api` (the backend), `player` (mpv) and `app` (navigation + bridge calls) for every screen."""
     from PySide6.QtCore import QObject, QUrl
     engine.rootContext().setContextProperty("api", backend)
     engine.rootContext().setContextProperty("player", player)
+    engine.rootContext().setContextProperty("idle", idle)
     engine.load(QUrl.fromLocalFile(os.path.join(os.path.dirname(__file__), "qml", "Main.qml")))
     if not engine.rootObjects():
         return None
@@ -98,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setFont(font)
 
     from . import keys
-    remote = keys.install(app)                # the TV remote's OK / Back / CH± even when Qt doesn't know them  # noqa: F841
+    remote = keys.install(app)                # the TV remote's OK / Back / CH± even when Qt doesn't know them; idle time
     from .backend import Backend
     from .extplayer import Player
     from .store import folder
@@ -120,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     threading.Thread(target=box_cache.prune, daemon=True).start()
 
     engine = QQmlApplicationEngine()
-    win = load(engine, backend, player)
+    win = load(engine, backend, player, remote)
     if win is None:
         return 1
     if not args.window:

@@ -136,6 +136,14 @@ end
 
 local WHITE, SOFT, MUTED, DARK = "FFFFFF", "E6E6E6", "A0A0A0", "101010"
 
+-- the sleep timer: minutes on the clock, or the end of this episode / film; then the box stops (and turns the TV off)
+local sleep = {mode = "off"}
+local function sleep_label()
+    if sleep.mode == "end" then return "end of this one" end
+    if sleep.mode == "min" then return "in " .. math.max(1, math.ceil((sleep.at - mp.get_time()) / 60)) .. " min" end
+    return "Off"
+end
+
 local function draw_movie(a, w, h, s)
     local pos = mp.get_property_number("time-pos", 0)
     local dur = mp.get_property_number("duration", 0)
@@ -170,6 +178,7 @@ local function draw_movie(a, w, h, s)
         text(a, s, bx, y - 51 * s, 5, 28, DARK, fmt(at), true)
     end
     text(a, s, L, h - 160 * s, 1, 26, SOFT, fmt(pos))
+    if sleep.mode ~= "off" then text(a, s, (L + R) / 2, h - 160 * s, 2, 26, SOFT, "☾ " .. sleep_label()) end
     local left = (dur > pos) and (dur - pos) / speed or 0
     text(a, s, R, h - 160 * s, 3, 26, SOFT, "−" .. fmt(left) .. "  /  " .. os.date("%H:%M", os.time() + math.floor(left)))
     -- the controls
@@ -415,6 +424,25 @@ local function aspect_now()
     return v
 end
 
+local function sleep_set(v)
+    for _, t in pairs({sleep.warn, sleep.fire}) do t:kill() end
+    sleep = {mode = "off"}
+    if v == "end" then
+        sleep.mode = "end"
+        mp.commandv("script-message", "streaminc", "sleep", "end")
+        return
+    end
+    mp.commandv("script-message", "streaminc", "sleep", "off")
+    if v == "off" then return end
+    sleep.mode, sleep.at = "min", mp.get_time() + v * 60
+    sleep.warn = mp.add_timeout(math.max(1, v * 60 - 60), function()
+        mp.osd_message("☾ Sleep timer: stopping in 1 minute (⚙ Settings to change it)", 8) end)
+    sleep.fire = mp.add_timeout(v * 60, function()
+        sleep.mode = "off"
+        mp.commandv("script-message", "streaminc", "sleep", "now")
+    end)
+end
+
 local function gear_menu()
     local speed = mp.get_property_number("speed", 1)
     local delay = mp.get_property_number("sub-delay", 0)
@@ -440,6 +468,10 @@ local function gear_menu()
         {label = "Subtitle size     " .. label_of(SUB_SIZES, tonumber(prefs.subSize) or 55), action = function()
             choice_menu("Subtitle size", SUB_SIZES, tonumber(prefs.subSize) or 55,
                         function(v) prefs.subSize = v; apply_sub_style(); save_prefs() end) end},
+        {label = "Sleep timer     " .. sleep_label(), action = function()
+            local vals = {{"Off", "off"}, {"15 minutes", 15}, {"30 minutes", 30}, {"45 minutes", 45}, {"1 hour", 60}, {"1½ hours", 90}}
+            if not live then table.insert(vals, {"At the end of this one", "end"}) end
+            choice_menu("Sleep timer", vals, sleep.mode == "min" and -1 or sleep.mode, sleep_set) end},
         {label = "Stats for nerds", action = function() mp.command("script-binding stats/display-stats-toggle") end},
     })
 end
@@ -663,7 +695,7 @@ mp.add_periodic_timer(0.25, function()
     end
     skip_range = nil
     -- the credits: Up next with a 10-second countdown (Back: keep watching)
-    if segs.next and segs.autonext and segs.credits and dur and pos >= segs.credits and pos < dur - 2 then
+    if segs.next and segs.autonext and sleep.mode ~= "end" and segs.credits and dur and pos >= segs.credits and pos < dur - 2 then
         nxt = nxt or {left = 10, dismissed = false}
         if nxt.dismissed then hide_extra(); return end
         if not paused then nxt.left = nxt.left - 0.25 end

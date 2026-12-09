@@ -45,7 +45,8 @@ def test_control_endpoints_and_box_reports(client):
     assert r.status_code == 200
     c = client.get("/api/box/control").json()
     assert c == {"osUpdates": "off", "osUpdateTime": "02:30", "protect": "keep", "protectRestart": "next", "screen": "keep",
-                 "retrySeconds": 30, "cacheGb": 3, "detailsDays": 3}
+                 "retrySeconds": 30, "cacheGb": 3, "detailsDays": 3,
+                 "screensaverMinutes": 10, "sleepTv": "standby"}
     assert main.authority().cert_days == 5 * 365
     client.post("/api/log", json={"kind": "connection", "text": "Connected (away)"},
                 headers={"X-Streaminc-Device": "Living room box"})

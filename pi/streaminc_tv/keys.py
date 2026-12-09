@@ -3,7 +3,7 @@ no key for them and delivers "unknown key" (the arrows work, OK does nothing). T
 Linux key code and turned into ordinary keys, whether or not the streaminc CEC keymap was loaded."""
 from __future__ import annotations
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
+from PySide6.QtCore import Property, QCoreApplication, QEvent, QObject, Qt, Signal, Slot
 from PySide6.QtGui import QKeyEvent
 
 # Linux input key codes (linux/input-event-codes.h) → the key streaminc understands.
@@ -86,12 +86,47 @@ class Repeat:
 
 
 class RemoteKeys(QObject):
+    """Also the screensaver's clock: when the remote (or a mouse) was last used. While the screensaver shows, the
+    first key only closes it."""
+    saverChanged = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.repeat = Repeat()
+        import time
+        self._last = time.monotonic()
+        self._saver = False
+        self._swallow: int | None = None        # the key that closed the screensaver: its release goes nowhere too
+
+    @Slot()
+    def poke(self):
+        import time
+        self._last = time.monotonic()
+
+    @Slot(result=float)
+    def idleSeconds(self) -> float:
+        import time
+        return time.monotonic() - self._last
+
+    def _set_saver(self, on: bool):
+        if on != self._saver:
+            self._saver = on
+            self.saverChanged.emit()
+
+    saver = Property(bool, lambda s: s._saver, _set_saver, notify=saverChanged)
 
     def eventFilter(self, obj, event):
         t = event.type()
+        if t in (QEvent.KeyPress, QEvent.MouseButtonPress, QEvent.MouseMove, QEvent.Wheel):
+            self.poke()
+            if self._saver:
+                self._set_saver(False)
+                self._swallow = int(event.key()) if t == QEvent.KeyPress else None
+                return t != QEvent.MouseMove
+        elif t == QEvent.KeyRelease and self._swallow is not None and int(event.key()) == self._swallow:
+            if not event.isAutoRepeat():
+                self._swallow = None
+            return True
         if t == QEvent.KeyPress and event.isAutoRepeat():
             import time
             key = translate(int(event.key()), int(event.nativeScanCode())) or int(event.key())

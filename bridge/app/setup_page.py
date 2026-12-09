@@ -56,7 +56,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0009 s.0008 t.0000 m.0001 b.0015 os.0007</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0009 s.0008 t.0000 m.0001 b.0016 os.0007</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -461,6 +461,10 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
       <div><label>Can't reach the bridge: try again every (seconds)</label><input name="box_retry_seconds" type="number" min="5" max="600"></div>
       <div><label>Pictures kept on the box (GB)</label><input name="box_cache_gb" type="number" min="1" max="100"></div>
       <div><label>Details kept on the box (days)</label><input name="box_details_days" type="number" min="1" max="60"></div>
+      <div><label>Screensaver after (minutes without the remote; 0 = off)</label><input name="box_screensaver" type="number" min="0" max="240"></div>
+      <div><label>When the player's sleep timer ends</label><select name="box_sleep_tv">
+        <option value="standby">Stop, and turn the TV off too (HDMI-CEC)</option>
+        <option value="keep">Only stop playing</option></select></div>
     </div>
     <p class="hint">Boxes apply the protection and screen settings within 15 minutes of picking them up; each box writes its state
       (now / from the next start) to the activity log. With protection on, updates still reach the real system
@@ -560,7 +564,7 @@ async function load(){
     if (v.music_url) test("music", true);
     if (v.music_api_key) test("aurral", true);
     if (v.remote_host) remoteCheck();
-    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "app_updates_source", "pair_outside"]) F().elements[n].value = v[n];
+    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "box_sleep_tv", "app_updates_source", "pair_outside"]) F().elements[n].value = v[n];
     holdDraw(v.app_updates_hold || "");
     $("#plain-port").textContent = location.port || (location.protocol === "https:" ? "443" : "80");
     homeRows = r.homeRows || []; homeRowsDraw();

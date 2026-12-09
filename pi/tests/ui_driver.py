@@ -37,7 +37,9 @@ engine = QQmlApplicationEngine()
 errors = []
 engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
 from streaminc_tv.app import load  # noqa: E402
-win = load(engine, backend, player)
+from streaminc_tv import keys  # noqa: E402
+remote = keys.install(app)                 # as on the box: the remote's keys and the screensaver's idle clock
+win = load(engine, backend, player, remote)
 nav = win.findChild(QObject, "nav")
 checks = []
 OS_STATUS = os.path.join(OUT, "os-update.json")
@@ -325,6 +327,14 @@ steps = [
     (1500, lambda: (check("missing film asked for", state().get("collection_got") is True, state().get("collection_got")),
                     check("nothing missing any more", var(cur("c"))["missing"] == [], var(cur("c"))["missing"]),
                     key(Qt.Key_Escape))),
+    # the screensaver: after the idle time (Control's minutes; 1 s here) your pictures; the first key only closes it
+    (800, lambda: (marks.__setitem__("page", page()), qml("app.saverAfter = 1"))),
+    (7000, lambda: (check("screensaver after the idle time", remote.property("saver") is True, remote.property("saver")),
+                    check("screensaver shows a picture's name", win.findChild(QObject, "screensaver").property("title") in ("The Matrix", "Wanted", "Heat", "Breaking Bad"),
+                          win.findChild(QObject, "screensaver").property("title")))),
+    (1500, lambda: (shot("29-screensaver"), qml("app.saverAfter = 0"), key(Qt.Key_Escape))),
+    (900, lambda: check("a key closes the screensaver and does nothing else",
+                        remote.property("saver") is False and page() == marks["page"], (remote.property("saver"), page()))),
     (800, lambda: app.quit()),
 ]
 
