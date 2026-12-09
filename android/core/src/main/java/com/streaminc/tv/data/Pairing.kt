@@ -87,6 +87,10 @@ object Pairing {
         // The household's preferred audio language (bridge setup page, e.g. "ru" for Russian dubbed).
         val audio = ((h["features"] as? JsonObject)?.get("audioLanguage") as? JsonPrimitive)?.content.orEmpty()
         if (audio != prefs.householdAudio) prefs.householdAudio = audio
+        // Streaming quality (Control): kbit/s at home / away, 0 = the original file
+        val tc = h["transcode"] as? JsonObject
+        prefs.transcodeHome = (tc?.get("home") as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+        prefs.transcodeAway = (tc?.get("away") as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
         return moved
     }
 

@@ -15,8 +15,8 @@ android {
         applicationId = "com.streaminc.phone"
         minSdk = 23
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.0-v0009.s0008.t0000.m0001.b0015.os0007"
+        versionCode = 28
+        versionName = "1.0-v0011.s0008.t0000.m0001.b0018.os0007"
     }
 
     buildTypes {
@@ -49,6 +49,7 @@ dependencies {
 
     val media3 = "1.5.0"
     implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3") // the bridge's smaller copy on slow connections
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     implementation("androidx.media3:media3-session:$media3") // music in the background + lock-screen controls

@@ -88,6 +88,13 @@ class Prefs(store: SettingsStore) {
     var householdAudio: String
         get() = sp.getString("householdAudio", "") ?: ""
         set(v) = sp.edit().putString("householdAudio", v).apply()
+    /** Streaming quality from the bridge's Control (kbit/s; 0 = the original file), at home and away. */
+    var transcodeHome: Int
+        get() = sp.getInt("transcodeHome", 0)
+        set(v) = sp.edit().putInt("transcodeHome", v).apply()
+    var transcodeAway: Int
+        get() = sp.getInt("transcodeAway", 0)
+        set(v) = sp.edit().putInt("transcodeAway", v).apply()
     /** Audio language the players start with: this device's own choice, else the household's. */
     fun effectiveAudio(): String = audioLanguage.ifBlank { householdAudio }
 

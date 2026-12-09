@@ -37,7 +37,14 @@ FocusScope {
         if (subs.length && addedSubs[subs[0].title]) remember(addedSubs[subs[0].title])
     }
     property bool autoSubsDone: true
-    function streamPath() { return (target.burn ? "/stream/burn/" : "/stream/") + target.kind + "/" + target.id }   // Watch & burn: its own stream
+    // Watch & burn: its own stream. A slow connection (Control's streaming quality, at home / away): the bridge's
+    // smaller copy (HLS), with the preferred audio language
+    function streamPath() {
+        var base = (target.burn ? "/stream/burn/" : "/stream/") + target.kind + "/" + target.id
+        var rates = app.health.transcode || {}
+        var kbps = (api.route === "away" ? rates.away : rates.home) || 0
+        return kbps > 0 ? base + "/hls/" + kbps + (preferredAudio ? "." + preferredAudio.slice(0, 3).toLowerCase() : "") + "/index.m3u8" : base
+    }
 
     // ---------------------------------------------------------------- skip intro / recap, Up next at the credits
     // What the bridge knows about this file (the file's chapters, your markers, automatic detection) goes to the

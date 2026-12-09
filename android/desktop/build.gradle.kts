@@ -9,7 +9,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val appVersion = "1.0.40"
+val appVersion = "1.0.45"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17

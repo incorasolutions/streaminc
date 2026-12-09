@@ -56,7 +56,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0010 s.0008 t.0000 m.0001 b.0017 os.0007</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0011 s.0008 t.0000 m.0001 b.0018 os.0007</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -438,6 +438,24 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
         <div id="hold" style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px"></div></div>
       <div><label>Check GitHub for new apps every 6 hours</label><select name="app_updates_auto"><option value="on">On</option><option value="off">Off (only when you press Check)</option></select></div>
     </div>
+    <h3>Streaming quality (transcoding for slow connections)</h3>
+    <div class="grid">
+      <div><label>Away from home (mobile data, a friend's Wi-Fi)</label><select name="transcode_away">
+        <option value="original">The original file (no transcoding)</option>
+        <option value="8000">8 Mbit/s (1080p)</option>
+        <option value="4000">4 Mbit/s (1080p)</option>
+        <option value="2000">2 Mbit/s (720p)</option>
+        <option value="1000">1 Mbit/s (480p)</option></select></div>
+      <div><label>At home</label><select name="transcode_home">
+        <option value="original">The original file (no transcoding)</option>
+        <option value="8000">8 Mbit/s (1080p)</option>
+        <option value="4000">4 Mbit/s (1080p)</option>
+        <option value="2000">2 Mbit/s (720p)</option>
+        <option value="1000">1 Mbit/s (480p)</option></select></div>
+    </div>
+    <p class="hint">The bridge's ffmpeg makes a smaller copy while you watch (H.264 + stereo, HDR as normal colours),
+      using the bridge's processor: about one core per film at 1080p. Every app follows this (the TV box, TV, phone,
+      tablet, Windows, Linux). Subtitles inside the file aren't carried over; downloaded ones are.</p>
     <h3>TV boxes (streamincOS)</h3>
     <div class="grid">
       <div><label>System and security updates</label><select name="box_os_updates">
@@ -568,7 +586,7 @@ async function load(){
     if (v.music_url) test("music", true);
     if (v.music_api_key) test("aurral", true);
     if (v.remote_host) remoteCheck();
-    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "box_sleep_tv", "box_refresh", "app_updates_source", "pair_outside"]) F().elements[n].value = v[n];
+    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "box_sleep_tv", "box_refresh", "transcode_away", "transcode_home", "app_updates_source", "pair_outside"]) F().elements[n].value = v[n];
     holdDraw(v.app_updates_hold || "");
     $("#plain-port").textContent = location.port || (location.protocol === "https:" ? "443" : "80");
     homeRows = r.homeRows || []; homeRowsDraw();

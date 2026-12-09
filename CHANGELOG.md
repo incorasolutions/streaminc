@@ -24,6 +24,23 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0011 b.0018 (2026-12-09): Transcoding for slow connections
+
+- **Streaming quality, in the bridge's Control → Streaming quality:** away from home (mobile data, a friend's Wi-Fi)
+  and at home, choose between **the original file** and a smaller copy at **8 Mbit/s (1080p), 4 Mbit/s (1080p),
+  2 Mbit/s (720p) or 1 Mbit/s (480p)**. The default is 4 Mbit/s away and the original at home.
+- **What the copy is:** the bridge's ffmpeg makes it while you watch. It is HLS: H.264 video with stereo AAC sound, in
+  6-second pieces. Seeking works anywhere, because the whole film is listed up front and a jump ahead restarts ffmpeg
+  there.
+- **What it keeps:** the copy uses your preferred audio language (the device's own choice, else the household's).
+  HDR is tone-mapped to normal colours. Films still downloading and Watch & burn work too. The pieces are kept in a
+  temporary folder, never next to your files, and deleted 90 seconds after nobody watches. At most 3 films transcode
+  at once.
+- **Every app follows it:** the TV box, TV, phone, tablet, Windows and Linux. Each knows whether it is connected at
+  home or away.
+- **The cost:** the bridge's processor works about one core per film at 1080p. Subtitles inside the file aren't
+  carried into the copy; downloaded subtitles still work.
+
 ## 1.0 · v.0010 b.0017 (2026-12-09): The TV's refresh rate follows the film
 
 - **Automatic frame rate on the TV box:** when a film, episode or live channel starts, the TV switches to the video's

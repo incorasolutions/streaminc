@@ -152,6 +152,9 @@ class Settings:
     box_screensaver: int = field(default_factory=lambda: int(_env("BOX_SCREENSAVER", "10")))
     box_sleep_tv: str = field(default_factory=lambda: _env("BOX_SLEEP_TV", "standby"))
     box_refresh: str = field(default_factory=lambda: _env("BOX_REFRESH", "match"))
+    # Transcoding for slow connections: the bitrate (kbit/s) the apps ask for at home / away; original = the file
+    transcode_home: str = field(default_factory=lambda: _env("TRANSCODE_HOME", "original"))
+    transcode_away: str = field(default_factory=lambda: _env("TRANSCODE_AWAY", "4000"))
     # Home's Discover rows: their order, "-key" = hidden (empty: the default order, all shown)
     home_rows: str = field(default_factory=lambda: _env("HOME_ROWS", ""))
 
@@ -245,6 +248,8 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "box_screensaver": ("BOX_SCREENSAVER", "num"),
     "box_sleep_tv": ("BOX_SLEEP_TV", "choice"),
     "box_refresh": ("BOX_REFRESH", "choice"),
+    "transcode_home": ("TRANSCODE_HOME", "choice"),
+    "transcode_away": ("TRANSCODE_AWAY", "choice"),
     "home_rows": ("HOME_ROWS", "rows"),
 }
 
@@ -311,7 +316,9 @@ CHOICES: dict[str, tuple[str, ...]] = {"pair_outside": ("invited", "everyone", "
                                       "app_updates_source": ("both", "bridge", "github", "off"),
                                       "box_protect": ("keep", "on", "off"), "box_protect_restart": ("next", "now"),
                                       "box_screen": ("keep", "auto", "720p", "1080p", "2160p"),
-                                      "box_sleep_tv": ("standby", "keep"), "box_refresh": ("match", "off")}
+                                      "box_sleep_tv": ("standby", "keep"), "box_refresh": ("match", "off"),
+                                      "transcode_home": ("original", "8000", "4000", "2000", "1000"),
+                                      "transcode_away": ("original", "8000", "4000", "2000", "1000")}
 
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/config/settings.json")
 

@@ -109,8 +109,18 @@ class Api(private val prefs: Prefs) {
     val apiKey get() = prefs.apiKey
 
     fun streamUrl(path: String) = baseUrl + path
-    /** What a player plays: Watch & burn has its own stream. */
-    fun streamPath(t: PlayTarget) = (if (t.burn) "/stream/burn/" else "/stream/") + "${t.kind}/${t.id}"
+    /** What a player plays: Watch & burn has its own stream. On a slow connection (Control's streaming quality, at
+     *  home / away) the bridge's smaller copy (HLS), with the preferred audio language. */
+    fun streamPath(t: PlayTarget): String {
+        val base = (if (t.burn) "/stream/burn/" else "/stream/") + "${t.kind}/${t.id}"
+        val away = prefs.secureOn && prefs.activeHost != null && prefs.lastRoute == "away"
+        val kbps = if (away) prefs.transcodeAway else prefs.transcodeHome
+        if (kbps <= 0) return base
+        val lang = prefs.effectiveAudio().take(3).lowercase()
+        return "$base/hls/$kbps" + (if (lang.isNotEmpty()) ".$lang" else "") + "/index.m3u8"
+    }
+    /** The player plays the bridge's smaller copy (one video, one audio track, no subtitles inside). */
+    fun transcoded(t: PlayTarget) = streamPath(t).endsWith(".m3u8")
 
     private suspend fun <T> call(
         method: String,

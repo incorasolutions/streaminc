@@ -31,6 +31,7 @@ from . import discover as discovery
 from . import libraries as libs
 from . import meta as tmeta
 from . import streaming
+from . import transcode
 from . import subtitles as subs
 from .arr import ArrClient, ArrError, pick_image
 from . import config as cfg
@@ -54,7 +55,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0010.s0008.t0000.m0001.b0017.os0007"
+VERSION = "1.0-v0011.s0008.t0000.m0001.b0018.os0007"
 from contextlib import asynccontextmanager
 
 
@@ -68,7 +69,10 @@ async def _lifespan(_app):
     meta_task = asyncio.create_task(_metadata_loop())
     burn_task = asyncio.create_task(_burn_loop())
     cert_task = asyncio.create_task(_cert_loop())
+    hls_task = asyncio.create_task(_hls_sweep_loop())
     yield
+    hls_task.cancel()
+    await transcoder.close()
     cert_task.cancel()
     duck_task.cancel()
     apps_task.cancel()
@@ -394,6 +398,7 @@ async def health(request: Request):
             "introDetection": await asyncio.to_thread(_detect_on),
             # Optional add-ons: each is off until set up on the setup page; the TV only shows what's on.
             "features": _profile_features(request), "user": _whoami(_user(request)), "profile": _profile(request),
+            "transcode": _transcode_rates(),
             "secure": {"port": settings.secure_port, "running": bool(_gate and _gate.running), **_remote_info()}}
 
 
@@ -2660,6 +2665,99 @@ async def stream_episode(episode_id: int, request: Request):
     return await streaming.serve(src, request, qbit)
 
 
+# --------------------------------------------------------------------------- transcoding for slow connections
+
+transcoder = transcode.Transcoder()
+
+
+async def _hls_sweep_loop() -> None:
+    while True:
+        await asyncio.sleep(30)
+        try:
+            await transcoder.sweep()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _transcode_rates() -> dict:
+    """The bitrates the apps ask for (kbit/s, 0 = the original file): at home and away (Control)."""
+    if not transcode.available():
+        return {}
+    num = lambda v: int(v) if str(v).isdigit() else 0  # noqa: E731
+    return {"home": num(settings.transcode_home), "away": num(settings.transcode_away)}
+
+
+async def _hls_input(kind: str, item_id: int, burn: bool, request: Request) -> tuple[str, str]:
+    """What ffmpeg reads: the finished file itself, else (still downloading, Watch & burn) the bridge's own stream,
+    which waits for the parts it needs."""
+    if kind not in ("movie", "episode"):
+        raise HTTPException(404, "Not found")
+    if not transcode.available():
+        raise HTTPException(404, "Transcoding needs ffmpeg in the bridge")
+    if not burn:
+        src = (await (_movie_source(item_id) if kind == "movie" else _episode_source(item_id)))[0]
+        if src and not src.torrent and src.existing_path():
+            return f"{kind}:{item_id}:file", src.existing_path()
+        if not src and not burns.get(f"{kind}:{item_id}"):
+            raise HTTPException(404, "Nothing playable yet")
+    key = request.headers.get("x-api-key") or request.query_params.get("api_key") or ""
+    path = f"/stream/burn/{kind}/{item_id}" if burn else f"/stream/{kind}/{item_id}"
+    from urllib.parse import quote
+    return f"{kind}:{item_id}:{'burn' if burn else 'net'}", f"http://127.0.0.1:{HTTP_PORT}{path}" + (f"?api_key={quote(key)}" if key else "")
+
+
+def _profile_of(prof: str) -> tuple[int, str]:
+    """"4000" or "4000.ron" (bitrate, preferred audio language)."""
+    rate, _, lang = prof.partition(".")
+    if not rate.isdigit() or not 300 <= int(rate) <= 40000:
+        raise HTTPException(404, "Unknown quality")
+    return int(rate), lang.lower()[:3]
+
+
+async def _hls_playlist(kind: str, item_id: int, prof: str, burn: bool, request: Request):
+    kbps, lang = _profile_of(prof)
+    key, src = await _hls_input(kind, item_id, burn, request)
+    try:
+        info = await transcoder.info(key, src)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Couldn't read the file: {e}") from e
+    if not info.get("duration"):
+        raise HTTPException(409, "Not ready to transcode yet (unknown length)")
+    return Response(transcode.playlist(info["duration"]), media_type="application/vnd.apple.mpegurl",
+                    headers={"Cache-Control": "no-store"})
+
+
+async def _hls_segment(kind: str, item_id: int, prof: str, n: int, burn: bool, request: Request):
+    kbps, lang = _profile_of(prof)
+    key, src = await _hls_input(kind, item_id, burn, request)
+    job = await transcoder.job(key, src, kbps, lang)
+    path = await job.segment(n)
+    if not path:
+        raise HTTPException(503, "This part couldn't be made right now")
+    return FileResponse(path, media_type="video/mp2t", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/stream/{kind}/{item_id}/hls/{prof}/index.m3u8", dependencies=auth)
+async def hls_playlist(kind: str, item_id: int, prof: str, request: Request):
+    """The film or episode at a lower bitrate (HLS), for slow connections; the apps ask when Control says so."""
+    return await _hls_playlist(kind, item_id, prof, False, request)
+
+
+@app.get("/stream/{kind}/{item_id}/hls/{prof}/{n}.ts", dependencies=auth)
+async def hls_segment(kind: str, item_id: int, prof: str, n: int, request: Request):
+    return await _hls_segment(kind, item_id, prof, n, False, request)
+
+
+@app.get("/stream/burn/{kind}/{item_id}/hls/{prof}/index.m3u8", dependencies=auth)
+async def hls_burn_playlist(kind: str, item_id: int, prof: str, request: Request):
+    return await _hls_playlist(kind, item_id, prof, True, request)
+
+
+@app.get("/stream/burn/{kind}/{item_id}/hls/{prof}/{n}.ts", dependencies=auth)
+async def hls_burn_segment(kind: str, item_id: int, prof: str, n: int, request: Request):
+    return await _hls_segment(kind, item_id, prof, n, True, request)
+
+
 # --------------------------------------------------------------------------- status
 
 async def _with_burn(kind: str, item_id: int, st: dict) -> dict:
@@ -3156,7 +3254,7 @@ async def certificate_ca():
 
 CONTROL = ("pair_outside", "secure_listen", "secure_port", "home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
            "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days",
-           "box_screensaver", "box_sleep_tv", "box_refresh")
+           "box_screensaver", "box_sleep_tv", "box_refresh", "transcode_home", "transcode_away")
 
 
 @app.get("/api/home/rows/default", dependencies=owner)

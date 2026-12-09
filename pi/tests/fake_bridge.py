@@ -275,6 +275,27 @@ async def person(pid: int):
     return {"id": pid, "name": "Keanu Reeves", "department": "Acting", "biography": "An actor.", "knownFor": MOVIES[:2]}
 
 
+# transcoding for slow connections: the bridge's real transcoder on the test clip
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "bridge"))
+from app import transcode  # noqa: E402
+HLS = transcode.Transcoder()
+
+
+@app.get("/stream/{kind}/{item}/hls/{prof}/index.m3u8")
+async def hls_playlist(kind: str, item: int, prof: str):
+    STATE.setdefault("hls", []).append(f"{kind}:{item}:{prof}:playlist")
+    info = await HLS.info("clip", CLIP)
+    return Response(transcode.playlist(info["duration"]), media_type="application/vnd.apple.mpegurl")
+
+
+@app.get("/stream/{kind}/{item}/hls/{prof}/{n}.ts")
+async def hls_segment(kind: str, item: int, prof: str, n: int):
+    STATE.setdefault("hls", []).append(f"{kind}:{item}:{prof}:{n}")
+    rate, _, lang = prof.partition(".")
+    path = await (await HLS.job("clip", CLIP, int(rate), lang)).segment(n)
+    return FileResponse(path, media_type="video/mp2t")
+
+
 @app.get("/stream/{kind}/{item}")
 @app.get("/live/stream/{item}")
 def stream(item: str, kind: str = "live"):

@@ -327,12 +327,20 @@ steps = [
     (1500, lambda: (check("missing film asked for", state().get("collection_got") is True, state().get("collection_got")),
                     check("nothing missing any more", var(cur("c"))["missing"] == [], var(cur("c"))["missing"]),
                     key(Qt.Key_Escape))),
+    # a slow connection: Control's streaming quality → the bridge's smaller copy (HLS), with the preferred audio
+    (0, lambda: (qml("app.health = Object.assign({}, app.health, {transcode: {home: 1000, away: 1000}})"),
+                 qml("app.play({kind: 'movie', id: 603, title: 'The Matrix'}, 60)"))),
+    (7000, lambda: (check("the smaller copy plays", page() == "PlayerPage" and player.property("position") > 60.5, player.property("position")),
+                    check("asked for it at 1 Mbit/s, russian audio", "movie:603:1000.ru:playlist" in state().get("hls", []), state().get("hls")),
+                    check("from where you were (60 s: piece 10)", "movie:603:1000.ru:10" in state().get("hls", []), state().get("hls")),
+                    shot("29-transcoded"), qml("app.health = Object.assign({}, app.health, {transcode: {}})"), key(Qt.Key_Escape))),
+    (1500, lambda: check("back from the smaller copy", page() != "PlayerPage", page())),
     # the screensaver: after the idle time (Control's minutes; 1 s here) your pictures; the first key only closes it
     (800, lambda: (marks.__setitem__("page", page()), qml("app.saverAfter = 1"))),
     (7000, lambda: (check("screensaver after the idle time", remote.property("saver") is True, remote.property("saver")),
                     check("screensaver shows a picture's name", win.findChild(QObject, "screensaver").property("title") in ("The Matrix", "Wanted", "Heat", "Breaking Bad"),
                           win.findChild(QObject, "screensaver").property("title")))),
-    (1500, lambda: (shot("29-screensaver"), qml("app.saverAfter = 0"), key(Qt.Key_Escape))),
+    (1500, lambda: (shot("30-screensaver"), qml("app.saverAfter = 0"), key(Qt.Key_Escape))),
     (900, lambda: check("a key closes the screensaver and does nothing else",
                         remote.property("saver") is False and page() == marks["page"], (remote.property("saver"), page()))),
     (800, lambda: app.quit()),
@@ -354,7 +362,7 @@ def run(i=0):
 
 
 run()
-QTimer.singleShot(170000, app.quit)   # the whole run, every step (was cut short at 90 s)
+QTimer.singleShot(200000, app.quit)   # the whole run, every step (was cut short at 90 s)
 app.exec()
 player.stop()
 relay.stop()

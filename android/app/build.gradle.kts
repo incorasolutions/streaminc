@@ -13,8 +13,8 @@ android {
         applicationId = "com.streaminc.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 83
-        versionName = "1.0-v0009.s0008.t0000.m0001.b0015.os0007"
+        versionCode = 84
+        versionName = "1.0-v0011.s0008.t0000.m0001.b0018.os0007"
     }
 
     buildTypes {
@@ -48,6 +48,7 @@ dependencies {
 
     val media3 = "1.5.0" // must match the FFmpeg decoder below
     implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3") // the bridge's smaller copy on slow connections
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-session:$media3") // HDMI-CEC / Bluetooth media keys
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
