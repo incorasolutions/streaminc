@@ -24,6 +24,20 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0012 (2026-12-11): Transcoding on the graphics card
+
+- **The bridge transcodes on the graphics chip** when it has one: Intel Quick Sync / AMD (VAAPI) or NVIDIA (NVENC),
+  decoding there too. Almost no processor load, and several films at once. Without one, the processor does it as
+  before.
+- **Control > Streaming quality > Who does the work:** Automatic (default: tries the graphics chip once with a
+  one-second test, else the processor), Intel / AMD, NVIDIA, or the processor only. The setup page shows what does
+  the work now and how many films are transcoding.
+- **Safe fallback:** if the graphics chip fails on a film, that piece is made again on the processor at once and the
+  processor keeps the work until Control changes. Both are written to the activity log (kind "transcoding").
+- **Setup:** the bridge image now has the Intel / AMD drivers. Give the container the chip in your
+  `docker-compose.override.yml`: `devices: ["/dev/dri:/dev/dri"]` (Intel / AMD), or the NVIDIA Container Toolkit
+  and `gpus: all` (see `docker-compose.override.example.yml`), then `docker compose up -d --build`.
+
 ## 1.0 · t.0001 (2026-12-11): Subtitles on live TV in the phone and tablet apps
 
 - **CC on the live TV banner (phone and tablet):** the channel's subtitle tracks (DVB subtitles, and closed

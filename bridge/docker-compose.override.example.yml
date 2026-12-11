@@ -10,3 +10,11 @@ services:
       - /mnt/media/series:/tv:ro
       - /mnt/media/kids_movies:/kmovies:ro
       - /mnt/media/kids_series:/kids:ro
+    # Transcoding on the graphics chip (Control > Streaming quality). Without it the processor does the work.
+    # Intel / AMD:
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # NVIDIA (install the NVIDIA Container Toolkit on the host first):
+    # gpus: all
+    # environment:
+    #   - NVIDIA_DRIVER_CAPABILITIES=video,compute,utility

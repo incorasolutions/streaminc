@@ -55,7 +55,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0011.s0008.t0001.m0001.b0018.os0007"
+VERSION = "1.0-v0012.s0008.t0001.m0001.b0018.os0007"
 from contextlib import asynccontextmanager
 
 
@@ -2668,6 +2668,18 @@ async def stream_episode(episode_id: int, request: Request):
 # --------------------------------------------------------------------------- transcoding for slow connections
 
 transcoder = transcode.Transcoder()
+transcode.HW = settings.transcode_hw
+transcode.report = lambda text: actlog.log("bridge", "transcoding", text)
+
+
+@app.get("/api/transcode/status", dependencies=owner)
+async def transcode_status():
+    """For the setup page: what does the work (tried once now if it wasn't yet), and how many films transcode now."""
+    if not transcode.available():
+        return {"available": False}
+    mode = await transcode.encoder()
+    return {"available": True, "encoder": mode, "name": transcode.NAMES[mode], "device": transcode.device(),
+            "jobs": len(transcoder.jobs)}
 
 
 async def _hls_sweep_loop() -> None:
@@ -3254,7 +3266,7 @@ async def certificate_ca():
 
 CONTROL = ("pair_outside", "secure_listen", "secure_port", "home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
            "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days",
-           "box_screensaver", "box_sleep_tv", "box_refresh", "transcode_home", "transcode_away")
+           "box_screensaver", "box_sleep_tv", "box_refresh", "transcode_home", "transcode_away", "transcode_hw")
 
 
 @app.get("/api/home/rows/default", dependencies=owner)
@@ -3655,6 +3667,9 @@ async def save_config(values: dict[str, Any]):
         cfg.apply(settings, values)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    if transcode.HW != settings.transcode_hw:          # the next film tries the chosen encoder again
+        transcode.HW = settings.transcode_hw
+        transcode.reset()
     if _gate is not None and _gate.port != settings.secure_listen:   # the gate moves to the new port at once
         _gate.port = settings.secure_listen
         await _gate.restart()

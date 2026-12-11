@@ -78,3 +78,59 @@ def check(client, main):
     r = client.get("/stream/movie/603/hls/2000/0.ts")
     assert r.status_code == 200 and r.headers["content-type"] == "video/mp2t" and len(r.content) > 10000
     assert client.get("/stream/movie/603/hls/lots/0.ts").status_code == 404
+    st = client.get("/api/transcode/status").json()           # no graphics chip in the test machine
+    assert st["available"] and st["encoder"] == "" and st["name"] == "the processor" and st["jobs"] == 1
+
+
+@pytest.fixture
+def hw(monkeypatch):
+    said = []
+    monkeypatch.setattr(transcode, "report", said.append)
+    transcode.reset()
+    yield said
+    transcode.reset()
+
+
+def test_graphics_encoders_get_their_own_arguments():
+    vaapi = transcode.command("in.mkv", 0, 4000, {"duration": 60, "hdr": False, "audio": []}, "", "/tmp/x", hw="vaapi")
+    nvenc = transcode.command("in.mkv", 0, 4000, {"duration": 60, "hdr": False, "audio": []}, "", "/tmp/x", hw="nvenc")
+    cpu = transcode.command("in.mkv", 0, 4000, {"duration": 60, "hdr": False, "audio": []}, "", "/tmp/x")
+    assert "h264_vaapi" in vaapi and "-hwaccel" in vaapi and vaapi.index("-hwaccel") < vaapi.index("-i")
+    assert any(a.endswith("format=nv12,hwupload") for a in vaapi)
+    assert "h264_nvenc" in nvenc and "cuda" in nvenc and "-forced-idr" in nvenc
+    assert "libx264" in cpu and "-hwaccel" not in cpu
+
+
+def test_encoder_choice_follows_control_and_a_test_encode(monkeypatch, hw):
+    tried = []
+
+    async def fake_try(mode):
+        tried.append(mode)
+        return mode == "nvenc"
+    monkeypatch.setattr(transcode, "_try", fake_try)
+    monkeypatch.setattr(transcode, "HW", "auto")
+    assert asyncio.run(transcode.encoder()) == "nvenc" and asyncio.run(transcode.encoder()) == "nvenc"
+    assert tried == ["vaapi", "nvenc"] and hw == ["Transcoding on the graphics chip: NVIDIA graphics (NVENC)"]
+    monkeypatch.setattr(transcode, "HW", "off")
+    assert asyncio.run(transcode.encoder()) == ""
+    monkeypatch.setattr(transcode, "HW", "vaapi")          # forced but it doesn't work: the processor, said once
+    assert asyncio.run(transcode.encoder()) == "" and asyncio.run(transcode.encoder()) == ""
+    assert len([s for s in hw if "didn't work" in s]) == 1
+    transcode.failed("nvenc")                                # a real job failed: no more NVENC until Control changes
+    monkeypatch.setattr(transcode, "HW", "auto")
+    assert asyncio.run(transcode.encoder()) == "" and "failed" in hw[-1]
+
+
+def test_a_failing_graphics_chip_hands_the_piece_to_the_processor(monkeypatch, hw, clip):
+    async def run():
+        transcode._works["vaapi"] = True                     # the test encode "worked", the real job won't (no chip here)
+        monkeypatch.setattr(transcode, "HW", "vaapi")
+        monkeypatch.setattr(transcode, "device", lambda: "/dev/dri/nonexistent")
+        t = transcode.Transcoder()
+        job = await t.job("film", clip, 1000, "")
+        assert job.hw == "vaapi"
+        path = await job.segment(1, timeout=60)
+        assert path and job.hw == "" and start_of(path)[1]["video"]["codec_name"] == "h264"
+        assert "failed" in hw[-1] and await transcode.encoder() == ""
+        await t.close()
+    asyncio.run(run())

@@ -155,6 +155,7 @@ class Settings:
     # Transcoding for slow connections: the bitrate (kbit/s) the apps ask for at home / away; original = the file
     transcode_home: str = field(default_factory=lambda: _env("TRANSCODE_HOME", "original"))
     transcode_away: str = field(default_factory=lambda: _env("TRANSCODE_AWAY", "4000"))
+    transcode_hw: str = field(default_factory=lambda: _env("TRANSCODE_HW", "auto"))   # auto | vaapi | nvenc | off
     # Home's Discover rows: their order, "-key" = hidden (empty: the default order, all shown)
     home_rows: str = field(default_factory=lambda: _env("HOME_ROWS", ""))
 
@@ -250,6 +251,7 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "box_refresh": ("BOX_REFRESH", "choice"),
     "transcode_home": ("TRANSCODE_HOME", "choice"),
     "transcode_away": ("TRANSCODE_AWAY", "choice"),
+    "transcode_hw": ("TRANSCODE_HW", "choice"),
     "home_rows": ("HOME_ROWS", "rows"),
 }
 
@@ -318,7 +320,8 @@ CHOICES: dict[str, tuple[str, ...]] = {"pair_outside": ("invited", "everyone", "
                                       "box_screen": ("keep", "auto", "720p", "1080p", "2160p"),
                                       "box_sleep_tv": ("standby", "keep"), "box_refresh": ("match", "off"),
                                       "transcode_home": ("original", "8000", "4000", "2000", "1000"),
-                                      "transcode_away": ("original", "8000", "4000", "2000", "1000")}
+                                      "transcode_away": ("original", "8000", "4000", "2000", "1000"),
+                                      "transcode_hw": ("auto", "vaapi", "nvenc", "off")}
 
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "/config/settings.json")
 
