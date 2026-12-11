@@ -24,6 +24,14 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · v.0013 (2026-12-11): Graphics-card transcoding removed
+
+- **Transcoding is back to the processor only**, exactly as in v.0011: the graphics-card support of v.0012 (VAAPI /
+  NVENC), its Control choice "Who does the work", the status line and the extra drivers in the bridge image are
+  removed. Transcoding for slow connections itself is unchanged.
+- If you added `/dev/dri` or `gpus: all` to your `docker-compose.override.yml` for v.0012, you can take it out again
+  (it does no harm if left).
+
 ## 1.0 · v.0012 (2026-12-11): Transcoding on the graphics card
 
 - **The bridge transcodes on the graphics chip** when it has one: Intel Quick Sync / AMD (VAAPI) or NVIDIA (NVENC),

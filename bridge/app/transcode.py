@@ -3,12 +3,10 @@ bitrate, so it plays smoothly over a slow link (away from home, mobile data). Ev
 mpv) plays HLS with seeking: the playlist lists every piece of the whole film up front, and ffmpeg makes the pieces
 as they're asked for. A jump far ahead restarts ffmpeg there. A job nobody asks anything of for 90 seconds stops and
 its pieces are deleted (they're kept in a temporary folder, never next to your files). HDR is tone-mapped to SDR.
-Control (setup page): the bitrate at home and away; "original" = no transcoding. The work goes to the graphics chip
-when there is one (Intel Quick Sync / AMD through VAAPI, NVIDIA NVENC), else to the processor."""
+Control (setup page): the bitrate at home and away; "original" = no transcoding."""
 from __future__ import annotations
 
 import asyncio
-import glob
 import json
 import os
 import shutil
@@ -20,81 +18,6 @@ IDLE = 90                         # seconds without a request before a job stops
 MAX_JOBS = 3                      # at most this many films transcode at once (the oldest stops first)
 RATES = (8000, 4000, 2000, 1000)  # kbit/s offered in Control
 HEIGHT = {8000: 1080, 4000: 1080, 2000: 720, 1000: 480}
-
-
-HW = "auto"                       # Control: auto | vaapi | nvenc | off (the processor only)
-report = lambda text: None        # noqa: E731 — main.py sends these to the activity log
-_works: dict[str, bool] = {}      # what a test encode showed for each graphics encoder (until Control changes)
-
-
-def device() -> str | None:
-    """The graphics chip's render node (Intel / AMD), when the container was given /dev/dri."""
-    nodes = sorted(glob.glob("/dev/dri/renderD*"))
-    return nodes[0] if nodes else None
-
-
-async def _try(mode: str) -> bool:
-    """A one-second test encode on the graphics chip."""
-    if mode == "vaapi" and not device():
-        return False
-    args = ["ffmpeg", "-nostdin", "-loglevel", "error", *hw_input(mode), "-f", "lavfi", "-i", "testsrc=size=640x360:rate=24:duration=1",
-            *video_codec(mode, "scale=-2:360", 1000), "-f", "null", "-"]
-    try:
-        p = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
-                                                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        return await asyncio.wait_for(p.wait(), 30) == 0
-    except (OSError, asyncio.TimeoutError):
-        return False
-
-
-async def encoder() -> str:
-    """Which encoder the next job uses: "vaapi", "nvenc" or "" (the processor)."""
-    if HW == "off":
-        return ""
-    for mode in ([HW] if HW in ("vaapi", "nvenc") else ["vaapi", "nvenc"]):
-        if mode not in _works:
-            _works[mode] = await _try(mode)
-            if _works[mode]:
-                report(f"Transcoding on the graphics chip: {NAMES[mode]}" + (f" ({device()})" if mode == "vaapi" else ""))
-        if _works[mode]:
-            return mode
-    if HW in ("vaapi", "nvenc") and not _works.get(HW + ":said"):
-        _works[HW + ":said"] = True
-        report(f"Transcoding: {NAMES[HW]} didn't work here, the processor does it (see the setup page's help)")
-    return ""
-
-
-def failed(mode: str) -> None:
-    """A real job failed on the graphics chip: the processor takes over from now on (until Control changes)."""
-    if _works.get(mode):
-        _works[mode] = False
-        report(f"Transcoding on {NAMES[mode]} failed: the processor does it from now on")
-
-
-def reset() -> None:
-    _works.clear()
-
-
-NAMES = {"vaapi": "Intel / AMD graphics (VAAPI)", "nvenc": "NVIDIA graphics (NVENC)", "": "the processor"}
-
-
-def hw_input(mode: str) -> list[str]:
-    """Decode on the graphics chip too when it can (ffmpeg falls back to the processor for what it can't)."""
-    if mode == "vaapi":
-        return ["-hwaccel", "vaapi", "-hwaccel_device", device() or "/dev/dri/renderD128", "-vaapi_device", device() or "/dev/dri/renderD128"]
-    if mode == "nvenc":
-        return ["-hwaccel", "cuda"]
-    return []
-
-
-def video_codec(mode: str, vf: str, v: int) -> list[str]:
-    rate = ["-b:v", f"{v}k", "-maxrate", f"{v}k", "-bufsize", f"{2 * v}k"]
-    if mode == "vaapi":
-        return ["-vf", f"{vf},format=nv12,hwupload", "-c:v", "h264_vaapi", "-profile:v", "high", *rate]
-    if mode == "nvenc":
-        return ["-vf", f"{vf},format=yuv420p", "-c:v", "h264_nvenc", "-preset", "p4", "-profile:v", "high", "-forced-idr", "1", *rate]
-    return ["-vf", f"{vf},format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-level", "4.1",
-            "-sc_threshold", "0", *rate]
 
 
 def available() -> bool:
@@ -130,18 +53,19 @@ def playlist(duration: float) -> str:
     return "\n".join(lines + ["#EXT-X-ENDLIST", ""])
 
 
-def command(src: str, start_seg: int, kbps: int, info: dict, lang: str, out_dir: str, hw: str = "") -> list[str]:
+def command(src: str, start_seg: int, kbps: int, info: dict, lang: str, out_dir: str) -> list[str]:
     start = start_seg * SEG
     langs = info.get("audio") or []
     a = next((i for i, x in enumerate(langs) if lang and (x == lang or x[:2] == lang[:2])), 0)   # "ro" finds "ron"
     scale = f"scale=-2:'min(ih,{height_for(kbps)})'"
     vf = (f"zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
-          f"zscale=t=bt709:m=bt709:r=tv,{scale}") if info.get("hdr") else scale
+          f"zscale=t=bt709:m=bt709:r=tv,{scale},format=yuv420p") if info.get("hdr") else f"{scale},format=yuv420p"
     v = max(300, kbps - 160)
-    return ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", *hw_input(hw), "-ss", f"{start:.3f}", "-i", src,
+    return ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-ss", f"{start:.3f}", "-i", src,
             "-map", "0:v:0", *(["-map", f"0:a:{a}"] if langs else []), "-sn", "-dn",
-            *video_codec(hw, vf, v),
-            "-force_key_frames", f"expr:gte(t,n_forced*{SEG:g})",
+            "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-level", "4.1",
+            "-b:v", f"{v}k", "-maxrate", f"{v}k", "-bufsize", f"{2 * v}k",
+            "-force_key_frames", f"expr:gte(t,n_forced*{SEG:g})", "-sc_threshold", "0",
             *(["-c:a", "aac", "-ac", "2", "-b:a", "128k"] if langs else []),
             "-f", "segment", "-segment_time", f"{SEG:g}", "-segment_format", "mpegts",
             "-segment_start_number", str(start_seg), "-output_ts_offset", f"{start:.3f}",
@@ -155,7 +79,6 @@ class Job:
         self.proc: asyncio.subprocess.Process | None = None
         self.start_seg = 0
         self.used = time.monotonic()
-        self.hw = ""                  # the graphics encoder this job uses ("" = the processor)
 
     def made(self) -> int:
         """The highest piece on disk (from this run), -1 if none."""
@@ -184,7 +107,7 @@ class Job:
             if f.endswith(".ts") and f[:-3].isdigit() and int(f[:-3]) >= n:
                 os.remove(os.path.join(self.dir, f))
         self.proc = await asyncio.create_subprocess_exec(
-            *command(self.src, n, self.kbps, self.info, self.lang, self.dir, self.hw),
+            *command(self.src, n, self.kbps, self.info, self.lang, self.dir),
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
 
     async def stop(self) -> None:
@@ -211,11 +134,7 @@ class Job:
             if self.ready(n):
                 return path
             if self.proc is not None and self.proc.returncode not in (None, 0):
-                if not self.hw:
-                    return None
-                failed(self.hw)               # the graphics chip couldn't: the processor makes it
-                self.hw = ""
-                await self.start(n)
+                return None
             await asyncio.sleep(0.2)
             self.used = time.monotonic()
         return None
@@ -247,7 +166,6 @@ class Transcoder:
                     del self.jobs[next(k for k, v in self.jobs.items() if v is oldest)]
                     await oldest.close()
                 j = self.jobs[jk] = Job(jk, src, kbps, lang, info)
-                j.hw = await encoder()
             j.src = src
             j.used = time.monotonic()
             return j

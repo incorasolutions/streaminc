@@ -2,10 +2,7 @@ FROM python:3.13-slim
 WORKDIR /srv
 # bsdtar: unpacks RAR/7z subtitle archives (Titrari.ro, Subs.ro…)
 # ffmpeg (with Chromaprint): automatic intro / credits detection, reading your files only.
-# VAAPI drivers: transcoding on Intel / AMD graphics (when /dev/dri is passed in; NVIDIA needs nothing here).
-RUN apt-get update && apt-get install -y --no-install-recommends libarchive-tools ffmpeg mesa-va-drivers \
-    && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
-         apt-get install -y --no-install-recommends intel-media-va-driver i965-va-driver; fi \
+RUN apt-get update && apt-get install -y --no-install-recommends libarchive-tools ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
