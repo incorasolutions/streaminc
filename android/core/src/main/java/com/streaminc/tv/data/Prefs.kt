@@ -299,6 +299,11 @@ class Prefs(store: SettingsStore) {
     fun liveZoom(channelId: String): Int = sp.getInt("liveZoom2:$channelId", -1).takeIf { it in 0..2 } ?: livePicture
     fun setLiveZoom(channelId: String, mode: Int) = sp.edit().putInt("liveZoom2:$channelId", mode).apply()
 
+    /** Live TV subtitles: "" = off, else the language last chosen ("und" = a track without a language); every channel. */
+    var liveSubs: String
+        get() = sp.getString("liveSubs", "") ?: ""
+        set(v) = sp.edit().putString("liveSubs", v).apply()
+
     /** Channels the TV couldn't decode directly: always played through Tvheadend's transcoding profile. */
     fun liveTranscode(): Set<String> = sp.getStringSet("liveTranscode", emptySet()) ?: emptySet()
     fun addLiveTranscode(channelId: String) =

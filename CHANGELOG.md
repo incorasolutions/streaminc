@@ -24,6 +24,13 @@ renumbered to v0.1.0 … v0.11.0.
 
 ---
 
+## 1.0 · t.0001 (2026-12-11): Subtitles on live TV in the phone and tablet apps
+
+- **CC on the live TV banner (phone and tablet):** the channel's subtitle tracks (DVB subtitles, and closed
+  captions where the channel has them) with their language, and **Off**. The choice is remembered: the next channel's
+  track in the same language comes on by itself, and so does the next time you watch. "CC ✓" shows they're on.
+- Teletext subtitles aren't shown yet: Android's player can't draw teletext.
+
 ## 1.0 · v.0011 b.0018 (2026-12-09): Transcoding for slow connections
 
 - **Streaming quality, in the bridge's Control → Streaming quality:** away from home (mobile data, a friend's Wi-Fi)

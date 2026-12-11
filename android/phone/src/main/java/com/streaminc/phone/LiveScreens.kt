@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,7 +46,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -129,6 +134,9 @@ fun LivePlayerScreen(app: PhoneState, channelId: String) {
     var restart by remember { mutableIntStateOf(0) }
     /** 0 fit, 1 zoom, 2 stretch to 16:9 (default for every channel; the picture button changes this channel). */
     var zoom by remember { mutableIntStateOf(app.prefs.liveZoom(channelId)) }
+    /** The channel's subtitle tracks (DVB subtitles, closed captions) and whether the CC menu is open. */
+    var subTracks by remember { mutableStateOf<List<LiveSub>>(emptyList()) }
+    var subsOpen by remember { mutableStateOf(false) }
 
     fun undecodable(): Boolean {
         val fb = data.fallbackProfile ?: return false
@@ -147,11 +155,15 @@ fun LivePlayerScreen(app: PhoneState, channelId: String) {
         ExoPlayer.Builder(context, streamincRenderers(context, false))
             .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(4_000, 20_000, 1_000, 2_000).build())
-            .build().apply { playWhenReady = true }
+            .build().apply {
+                playWhenReady = true
+                trackSelectionParameters = liveSubsParams(trackSelectionParameters, app.prefs.liveSubs)
+            }
     }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                subTracks = liveSubsOf(tracks)
                 if (tracks.containsType(androidx.media3.common.C.TRACK_TYPE_VIDEO) &&
                     !tracks.isTypeSupported(androidx.media3.common.C.TRACK_TYPE_VIDEO)) undecodable()
             }
@@ -224,6 +236,30 @@ fun LivePlayerScreen(app: PhoneState, channelId: String) {
                 note = "Picture (this channel): " + listOf("Fit (whole picture)", "Zoom (fill, edges cut)", "Stretch to 16:9")[zoom]
                 bannerAt = System.currentTimeMillis()
             }) { Text(listOf("▭ Fit", "▭ Zoom", "▭ 16:9")[zoom]) }
+            Box {
+                TextButton(onClick = { subsOpen = true; bannerAt = System.currentTimeMillis() }) {
+                    Text(if (subTracks.any { it.selected }) "CC ✓" else "CC")
+                }
+                DropdownMenu(expanded = subsOpen, onDismissRequest = { subsOpen = false }) {
+                    DropdownMenuItem(text = { Text((if (subTracks.none { it.selected }) "✓ " else "   ") + "Off") }, onClick = {
+                        subsOpen = false
+                        app.prefs.liveSubs = ""
+                        player.trackSelectionParameters = liveSubsParams(player.trackSelectionParameters, "")
+                        note = "Subtitles off"
+                    })
+                    if (subTracks.isEmpty()) DropdownMenuItem(enabled = false, onClick = {},
+                        text = { Text("No subtitles on this channel now", color = Muted) })
+                    subTracks.forEach { t ->
+                        DropdownMenuItem(text = { Text((if (t.selected) "✓ " else "   ") + t.label) }, onClick = {
+                            subsOpen = false
+                            app.prefs.liveSubs = t.lang
+                            player.trackSelectionParameters = liveSubsParams(player.trackSelectionParameters, t.lang).buildUpon()
+                                .setOverrideForType(TrackSelectionOverride(t.group, t.index)).build()
+                            note = "Subtitles: ${t.label}"
+                        })
+                    }
+                }
+            }
             TextButton(onClick = { listOpen = true; listTouched = System.currentTimeMillis(); bannerAt = System.currentTimeMillis() }) { Text("Channels") }
             TextButton(onClick = { tune(index + 1) }) { Text("CH ›", fontSize = 16.sp) }
         }
@@ -264,3 +300,29 @@ fun LivePlayerScreen(app: PhoneState, channelId: String) {
         }
     }
 }
+
+/** A subtitle track of the channel playing now. */
+internal class LiveSub(val group: androidx.media3.common.TrackGroup, val index: Int, val lang: String, val label: String, val selected: Boolean)
+
+internal fun liveSubsOf(tracks: Tracks): List<LiveSub> = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g ->
+    (0 until g.length).filter { g.isTrackSupported(it) }.map { i ->
+        val f = g.getTrackFormat(i)
+        val lang = f.language?.takeIf { it.isNotBlank() && it != "und" } ?: "und"
+        val name = if (lang == "und") "Subtitles" else java.util.Locale.forLanguageTag(lang).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { lang }
+        val kind = when (f.sampleMimeType) {
+            MimeTypes.APPLICATION_DVBSUBS -> "DVB"
+            MimeTypes.APPLICATION_CEA608, MimeTypes.APPLICATION_CEA708 -> "captions"
+            else -> null
+        }
+        val extra = listOfNotNull(f.label?.takeIf { it.isNotBlank() && !it.equals(name, true) }, kind)
+        LiveSub(g.mediaTrackGroup, i, lang, name + (if (extra.isNotEmpty()) " · " + extra.joinToString(" · ") else ""), g.isTrackSelected(i))
+    }
+}
+
+/** Subtitles on in `lang` (kept across channels: the next channel's track in that language comes on by itself), or off. */
+internal fun liveSubsParams(p: androidx.media3.common.TrackSelectionParameters, lang: String) = p.buildUpon()
+    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, lang.isEmpty())
+    .setPreferredTextLanguage(lang.takeIf { it.isNotEmpty() && it != "und" })
+    .setSelectUndeterminedTextLanguage(lang.isNotEmpty())
+    .build()

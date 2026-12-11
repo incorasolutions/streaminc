@@ -13,8 +13,8 @@ android {
         applicationId = "com.streaminc.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 84
-        versionName = "1.0-v0011.s0008.t0000.m0001.b0018.os0007"
+        versionCode = 85
+        versionName = "1.0-v0011.s0008.t0001.m0001.b0018.os0007"
     }
 
     buildTypes {

@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-const val APP_VERSION = "1.0-v0011.s0008.t0000.m0001.b0018.os0007"
+const val APP_VERSION = "1.0-v0011.s0008.t0001.m0001.b0018.os0007"
 
 val Navy950 = Color(0xFF060C1C)
 val Navy900 = Color(0xFF0A1530)

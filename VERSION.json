@@ -2,20 +2,20 @@
   "product": "1.0",
   "v": 11,
   "s": 8,
-  "t": 0,
+  "t": 1,
   "m": 1,
   "b": 18,
   "os": 7,
   "androidCode": {
-    "tv": 84,
-    "phone": 28,
-    "tablet": 21
+    "tv": 85,
+    "phone": 29,
+    "tablet": 22
   },
   "apps": {
     "product": "1.0",
     "v": 11,
     "s": 8,
-    "t": 0,
+    "t": 1,
     "m": 1,
     "b": 18,
     "os": 7
