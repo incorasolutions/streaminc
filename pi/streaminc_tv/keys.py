@@ -97,6 +97,7 @@ class RemoteKeys(QObject):
         self._last = time.monotonic()
         self._saver = False
         self._swallow: int | None = None        # the key that closed the screensaver: its release goes nowhere too
+        self.tap = None                          # the soft tap sound on each key (Backend.tap; it checks Control → Sounds)
 
     @Slot()
     def poke(self):
@@ -134,6 +135,8 @@ class RemoteKeys(QObject):
                 return True
         elif t == QEvent.KeyPress and not getattr(event, "_streaminc", False):
             import time
+            if self.tap:
+                self.tap()
             key = translate(int(event.key()), int(event.nativeScanCode())) or int(event.key())
             self.repeat.allow(key, False, time.monotonic())
         if t in (QEvent.KeyPress, QEvent.KeyRelease) and not getattr(event, "_streaminc", False):

@@ -82,7 +82,21 @@ local function label_of(list, value)
     return list[1][1]
 end
 
-local osd = {open = false, row = "controls", pos = 2, panel = nil}   -- panel: "info" while the overview shows
+local osd = {open = false, row = "controls", pos = 2, panel = nil}
+-- v2.0 switches from the setup page (Control): the features turned off (streaminc sends them when a film starts)
+local off = {}
+local function on(k) return not off[k] end
+mp.register_script_message("streaminc-flags", function(json)
+    off = {}
+    for _, k in ipairs(utils.parse_json(json or "[]") or {}) do off[k] = true end
+end)
+local function chapter_name()
+    local c = mp.get_property_number("chapter", -1)
+    local list = mp.get_property_native("chapter-list", {}) or {}
+    local t = (c >= 0 and list[c + 1]) and list[c + 1].title or ""
+    if t == "" or t:match("^[Cc]hapter %d+$") or t:match("^%d+$") then return "" end
+    return t
+end   -- panel: "info" while the overview shows
 local CONTROLS = {"back10", "play", "fwd10", "cc", "audio", "gear"}
 
 local function fmt(t)
@@ -177,7 +191,8 @@ local function draw_movie(a, w, h, s)
         box(a, bx - 70 * s, y - 72 * s, bx + 70 * s, y - 30 * s, WHITE, "00", 12 * s)
         text(a, s, bx, y - 51 * s, 5, 28, DARK, fmt(at), true)
     end
-    text(a, s, L, h - 160 * s, 1, 26, SOFT, fmt(pos))
+    local cn = on("pchapn") and chapter_name() or ""
+    text(a, s, L, h - 160 * s, 1, 26, SOFT, fmt(pos) .. (cn ~= "" and ("   ·   " .. esc(cn)) or ""))
     if sleep.mode ~= "off" then text(a, s, (L + R) / 2, h - 160 * s, 2, 26, SOFT, "☾ " .. sleep_label()) end
     local left = (dur > pos) and (dur - pos) / speed or 0
     text(a, s, R, h - 160 * s, 3, 26, SOFT, "−" .. fmt(left) .. "  /  " .. os.date("%H:%M", os.time() + math.floor(left)))
@@ -447,7 +462,7 @@ local function gear_menu()
     local speed = mp.get_property_number("speed", 1)
     local delay = mp.get_property_number("sub-delay", 0)
     local stats_on = false
-    open_menu("Settings", {
+    local items = {
         {label = "Aspect ratio     " .. aspect_now(), action = function()
             choice_menu("Aspect ratio", {{"Auto", "auto"}, {"16:9", "16:9"}, {"4:3", "4:3"}, {"2.35:1", "2.35:1"}, {"Zoom (fill the screen)", "zoom"}},
                         aspect_now(), function(v)
@@ -473,7 +488,27 @@ local function gear_menu()
             if not live then table.insert(vals, {"At the end of this one", "end"}) end
             choice_menu("Sleep timer", vals, sleep.mode == "min" and -1 or sleep.mode, sleep_set) end},
         {label = "Stats for nerds", action = function() mp.command("script-binding stats/display-stats-toggle") end},
-    })
+    }
+    -- v2.0: night sound (quiet loud bits, lift the voices), save this moment, continue on another screen
+    if on("pnight") then
+        local night = false
+        for _, f in ipairs(mp.get_property_native("af", {}) or {}) do if f.label == "night" then night = true end end
+        table.insert(items, {label = "Night sound     " .. (night and "On" or "Off"), action = function()
+            mp.commandv("af", "toggle", "@night:lavfi=[dynaudnorm=f=250:g=15:p=0.7]")
+            mp.osd_message(night and "Night sound off" or "Night sound on: loud scenes are softer, voices clearer", 3)
+        end})
+    end
+    if on("pmoment") and not live then
+        table.insert(items, {label = "★ Save this moment", action = function()
+            mp.commandv("script-message", "streaminc", "moment", tostring(math.floor(mp.get_property_number("time-pos", 0))))
+        end})
+    end
+    if on("phand") and not live then
+        table.insert(items, {label = "📱 Continue on another screen", action = function()
+            mp.commandv("script-message", "streaminc", "handoff")
+        end})
+    end
+    open_menu("Settings", items)
 end
 
 -- ---------------------------------------------------------------- the bar's focus and keys

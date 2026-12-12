@@ -19,8 +19,67 @@ Shown as `1.0 · v.0000 s.0000 t.0000 m.0000 b.0001 os.0000`; packages, tags and
 `1.0-v0000.s0000.t0000.m0000.b0001.os0000` (it sorts after every 0.x version). The Windows installer, which takes
 numbers only, is `1.0.N` (N = the counters added up).
 
+**From v2.0 on** the bridge and the TV box carry one plain number: **2.0**, then **2.0.1, 2.0.2 …** for fixes and
+**2.1** for the next bigger update (`python3 tools/version.py release 2.0.1`). The phone, tablet, TV and PC apps keep
+their 1.0 numbers until they are rebuilt.
+
 Before 1.0, releases were **0.x.y** (x = features, y = fixes); on 2026-11-21 the even earlier 1.0.0 … 2.4.0 were
 renumbered to v0.1.0 … v0.11.0.
+
+---
+
+## v2.0 (2026-12-12): streamincOS v2.0
+
+Bridge and TV box (streamincOS). The Android TV, phone, tablet and PC apps are unchanged. Every new TV box feature
+can be switched off for all boxes in the setup page → Control → "streamincOS v2.0 features".
+
+**Home**
+- A calm line under the top bar: "Good evening, Ana · ↓ 2 downloading · 1 series has new episodes".
+- New rows: **New episodes for you** (only series this profile watches), **Because you watched …** (the newest
+  film you finished, a ♥♥ wins, "not for me" never counts) and **Start now, see when it ends** (each film's end time).
+- ✓ (on your server) and ↓ (can be fetched) marks on posters.
+- **Edit Home**: ☰ Menu on a row moves it up or down, hides it, or brings everything back. Kept per profile on the
+  bridge, so every box shows the same Home.
+
+**Details**
+- "ends 22:41" beside the length (from where you left off), who at home has seen it (hidden from Kids profiles),
+  "Where you left off" for a series, "Part of a collection · you have N of M".
+- Versions and extras: the file's picture and sound (4K, HDR, Atmos, size, languages) and an **Extras on your server**
+  row (making-of, deleted scenes… from the film's Extras / Featurettes / Behind The Scenes folders).
+- **Rate** it yourself: 👍 I like it, ♥♥ love it, 👎 not for me (per profile).
+- **⋯ More → Delete from the server** (owner only, asked twice, never from a Kids profile). The files go to Radarr's /
+  Sonarr's **Recycle bin**; if the Recycle bin is off, nothing is deleted and the box says how to turn it on.
+- A series page starts on its seasons again (↑ reaches Rate and More).
+
+**Episodes**: an UP NEXT tag, no spoilers further on (no picture and no story for episodes you haven't reached),
+"airs tomorrow / in 5 days".
+
+**Player**
+- Subtitles: Romanian first, the one **matched to this very file** (✓ this file, by the file's fingerprint) before
+  "other release"; with no Romanian at all, the English one **translated on the fly** (needs a LibreTranslate server:
+  setup page → Subtitle translation).
+- ⚙: **Night sound** (loud scenes softer, voices clearer), **★ Save this moment**, **📱 Continue on another screen**
+  (saves where you are; Resume on the phone or another box).
+- The chapter's name beside the time; **Still watching?** after 3 episodes played in a row by themselves.
+
+**Live TV**: channel **groups** (Tvheadend's channel tags; zapping stays in the group), a colour per kind of programme,
+and a **programme card** (→ or ☰): Watch, ● Record this, ●● Record every time it's on, ● Record next, ■ Stop
+recording. Recordings go to Tvheadend's DVR on your server.
+
+**New: Downloads** in the top bar: what's downloading (progress, time left), your requests (OK opens the title) and
+what the server is seeding (ratio, upload speed).
+
+**Search, Person, What to watch**: recent searches, "You've seen N of these" and your server's titles first on a
+person's page, 🎲 **Pick for me**.
+
+**Look** (Control): a soft tap sound on each key (off by default; needs `alsa-utils`, now a dependency), the calm
+tint, motion on/off, the welcome greeting. The "trailer behind the Home banner" option is gone: the box plays video
+in mpv, full screen, never behind the banner.
+
+**Bridge**: `/api/watch` keeps rates, moments and the Home layout per profile; `/api/watch/household`;
+`POST /api/{movie|series}/{id}/delete`; `/api/live/record`; channel groups and programme kinds from Tvheadend;
+subtitle file fingerprints; `?translate=ro` on subtitle files; `/api/movie/{id}/versions` and `/stream/extra/…`.
+Music mixes (Daily Mix, Discover Weekly) from the earlier saved work are included.
 
 ---
 

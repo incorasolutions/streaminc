@@ -29,6 +29,16 @@ def _trailers(videos: dict) -> list[dict]:
     } for v in vids[:10]]
 
 
+def _logo(images: dict) -> str | None:
+    """The title's logo art (TMDB "logos": a transparent PNG of the film's own lettering) in the language, else English
+    or without words. The TV box shows it instead of the plain title."""
+    lang = _lang2()
+    logos = [x for x in (images or {}).get("logos", []) if x.get("file_path") and x.get("iso_639_1") in (lang, "en", None)]
+    logos.sort(key=lambda x: ({lang: 0, "en": 1}.get(x.get("iso_639_1"), 2), not x["file_path"].endswith(".png"),
+                              -(x.get("vote_average") or 0)))
+    return _photo(logos[0]["file_path"], "w500") if logos else None
+
+
 def _cast(credits: dict, aggregate: bool = False) -> list[dict]:
     out = []
     for c in (credits or {}).get("cast", [])[:24]:
@@ -52,8 +62,8 @@ def _crew(credits: dict, jobs: tuple[str, ...]) -> list[dict]:
 
 async def movie_meta(tmdb: Tmdb, tmdb_id: int) -> dict:
     d = await tmdb.get(
-        f"/movie/{tmdb_id}", append_to_response="credits,videos,release_dates,external_ids",
-        include_video_language=f"{_lang2()},en,null",
+        f"/movie/{tmdb_id}", append_to_response="credits,videos,release_dates,external_ids,images",
+        include_video_language=f"{_lang2()},en,null", include_image_language=f"{_lang2()},en,null",
     )
     cert = ""
     for region in (settings.tmdb_region, "US"):
@@ -81,6 +91,7 @@ async def movie_meta(tmdb: Tmdb, tmdb_id: int) -> dict:
         "cast": _cast(credits),
         "crew": _crew(credits, ("Director", "Screenplay", "Writer", "Original Music Composer", "Producer")),
         "trailers": _trailers(d.get("videos")),
+        "logo": _logo(d.get("images")),
     }
 
 
@@ -92,8 +103,8 @@ async def tv_tmdb_id(tmdb: Tmdb, tvdb_id: int) -> int | None:
 
 async def tv_meta(tmdb: Tmdb, tmdb_id: int) -> dict:
     d = await tmdb.get(
-        f"/tv/{tmdb_id}", append_to_response="aggregate_credits,videos,content_ratings,external_ids",
-        include_video_language=f"{_lang2()},en,null",
+        f"/tv/{tmdb_id}", append_to_response="aggregate_credits,videos,content_ratings,external_ids,images",
+        include_video_language=f"{_lang2()},en,null", include_image_language=f"{_lang2()},en,null",
     )
     cert = ""
     for region in (settings.tmdb_region, "US"):
@@ -124,6 +135,7 @@ async def tv_meta(tmdb: Tmdb, tmdb_id: int) -> dict:
         "crew": [{"id": c["id"], "name": c.get("name"), "role": "Creator", "photo": _photo(c.get("profile_path"))}
                  for c in d.get("created_by", [])][:4],
         "trailers": _trailers(d.get("videos")),
+        "logo": _logo(d.get("images")),
     }
 
 

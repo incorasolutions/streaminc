@@ -23,6 +23,11 @@ Window {
         property bool canDownload: features.requests === true && !(api && api.profileKids)
         property var watchDoc: ({ marks: {}, progress: {} })
         property var arrivalsSeen: null      // Just arrived titles already announced (Home)
+        // v2.0: the look and the feature switches from the setup page (Control); on("hedit") = that feature is on
+        property var look: api && api.look ? JSON.parse(api.look) : ({})
+        function on(k) { return (look.off || []).indexOf(k) < 0 }
+        readonly property int motion: look.motion === false ? 0 : 160
+        function ends(seconds) { return "ends " + Theme.clock(Date.now() / 1000 + Math.max(0, seconds || 0)) }
 
         // ------------------------------------------------------------ bridge calls (always in the background)
         function handle(reply, ok, err) {
@@ -153,10 +158,10 @@ Window {
             objectName: "nav"
             anchors.fill: parent
             focus: true
-            pushEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 160 } }
-            pushExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 160 } }
-            popEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 160 } }
-            popExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 160 } }
+            pushEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: app.motion } }
+            pushExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: app.motion } }
+            popEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: app.motion } }
+            popExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: app.motion } }
             replaceEnter: pushEnter; replaceExit: pushExit
             onCurrentItemChanged: if (currentItem) currentItem.forceActiveFocus()
         }

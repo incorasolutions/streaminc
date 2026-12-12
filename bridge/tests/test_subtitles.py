@@ -175,3 +175,16 @@ async def test_grouped_by_service_romanian_sites_first(monkeypatch):
         ("Subs.ro", "ro"), ("Titrari.ro", "ro"), ("Titrari.ro", "ro"), ("OpenSubtitles v3", "ro"), ("Zeta subs", "ro"),
         ("OpenSubtitles v3", "en")]
     assert found[1]["label"] == "Film.2020.1080p.WEB" and found[0]["group"].endswith("· Subs.ro")   # best match first
+
+
+def test_file_hash_matches_opensubtitles(tmp_path):
+    import struct
+    p = tmp_path / "v.mkv"
+    data = bytearray(200000)
+    struct.pack_into("<Q", data, 0, 7)
+    struct.pack_into("<Q", data, 200000 - 8, 5)
+    p.write_bytes(bytes(data))
+    assert s.file_hash(str(p)) == f"{200000 + 7 + 5:016x}"
+    small = tmp_path / "s.mkv"
+    small.write_bytes(b"x" * 100)
+    assert s.file_hash(str(small)) == "" and s.file_hash(str(tmp_path / "missing")) == ""

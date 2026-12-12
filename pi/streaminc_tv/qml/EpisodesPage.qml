@@ -8,6 +8,15 @@ FocusScope {
     property int focusId: 0                 // open on this episode (from Continue watching)
     readonly property int at: list.currentIndex
     readonly property var eps: host ? host.seasonEpisodes() : []
+    // v2.0: the next one to watch ("Up next"), no spoilers further on (no picture, no story), when a new one airs
+    readonly property int nextId: { for (var i = 0; i < eps.length; i++) if (!app.watched("episode", eps[i].id)) return eps[i].id; return 0 }
+    function spoiler(ep) { return app.on("espoil") && !app.watched("episode", ep.id) && !app.progressOf("episode", ep.id) && ep.id !== nextId }
+    function airs(d) {
+        if (!d) return ""
+        var days = Math.round((new Date(d + "T12:00:00") - new Date()) / 86400000)
+        if (!app.on("eair") || days < 0) return d
+        return days === 0 ? "airs today" : days === 1 ? "airs tomorrow" : "airs in " + days + " days"
+    }
     focus: true
     Component.onCompleted: {
         var i = -1                                   // the one asked for, else the one in progress, else the first not watched yet
@@ -43,7 +52,12 @@ FocusScope {
             border.width: on ? 3 : 0; border.color: Theme.textHi
             Image {
                 id: still; x: 12; y: 12; width: 224; height: 126; fillMode: Image.PreserveAspectCrop; asynchronous: true
-                source: modelData.still ? api.asset(modelData.still) : ""; sourceSize.width: 400
+                source: modelData.still && !page.spoiler(modelData) ? api.asset(modelData.still) : ""; sourceSize.width: 400
+            }
+            Rectangle {
+                visible: app.on("enext") && modelData.id === page.nextId
+                x: still.x + 8; y: still.y + 8; width: upText.implicitWidth + 20; height: 30; radius: 15; color: Theme.accent
+                Text { id: upText; anchors.centerIn: parent; text: "UP NEXT"; color: Theme.navy900; font.pixelSize: 17; font.weight: Font.Bold; font.letterSpacing: 1 }
             }
             Column {
                 anchors { left: still.right; leftMargin: 26; right: parent.right; rightMargin: 26; verticalCenter: parent.verticalCenter }
@@ -57,9 +71,9 @@ FocusScope {
                     color: modelData.hasFile ? Theme.accent : Theme.muted
                     text: (modelData.hasFile ? (parent.parent.prog ? "Resume " + Theme.time(parent.parent.prog.positionMs / 1000) : "On the server") + "  ·  →: subtitles"
                                              : (modelData.downloading ? "Downloading" : (app.canDownload ? "OK: download & play  ·  →: choose a release" + (app.features.burn === true ? " · 🔥 watch & burn" : "") : "Not on the server")))
-                          + (modelData.airDate ? "   ·   " + modelData.airDate : "")
+                          + (modelData.airDate ? "   ·   " + page.airs(modelData.airDate) : "")
                 }
-                Text { width: parent.width; visible: text !== ""; text: modelData.overview || ""; color: Theme.textBody; font.pixelSize: 21; elide: Text.ElideRight }
+                Text { width: parent.width; visible: text !== ""; text: page.spoiler(modelData) ? (modelData.overview ? "No spoilers: the story shows once you get here" : "") : modelData.overview || ""; color: page.spoiler(modelData) ? Theme.muted : Theme.textBody; font.pixelSize: 21; elide: Text.ElideRight }
             }
         }
         Keys.onPressed: (e) => {

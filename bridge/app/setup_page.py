@@ -52,11 +52,12 @@ td button,td select{white-space:nowrap;word-break:normal}
 .fix ul{margin:6px 0 0;padding-left:20px}.fix li{margin:4px 0}
 code{background:var(--bg2);padding:1px 6px;border-radius:6px}
 @media(max-width:640px){.grid{grid-template-columns:1fr}}
+.feats{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.feat{border:1px solid #26407A;border-radius:8px;padding:8px 10px}.feat legend{font-weight:600;padding:0 4px}.feat label{display:block;font-size:13px;margin:3px 0}
 </style>
 </head>
 <body>
 <main>
-  <h1>stream<b>inc</b> bridge <span class="badge">1.0 · v.0013 s.0008 t.0001 m.0001 b.0018 os.0007</span></h1>
+  <h1>stream<b>inc</b> bridge <span class="badge">v2.0</span></h1>
   <p class="lead">Connect the TV app to Radarr, Sonarr and qBittorrent. Settings are saved in
     <code id="cfgfile">/config/settings.json</code> and survive updates.</p>
   <p class="lead" style="margin-top:-14px">📱 Family requests from a phone: open
@@ -131,6 +132,17 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
       <div class="secret full"><label>MDBList API key</label><input name="mdblist_key" type="password"><button type="button" onclick="peek(this)">show</button></div>
     </div>
     <div class="row"><button type="button" onclick="test('mdblist')">Test</button><span class="msg" id="m-mdblist"></span></div>
+  </section>
+
+  <section>
+    <h2>Subtitle translation <span class="badge" id="b-translate">optional</span></h2>
+    <p class="hint">When a title has no Romanian subtitles, the TV box can show the English ones translated, marked
+      "translated". Use your own LibreTranslate server (offline, nothing leaves home) or an online LibreTranslate
+      with a key. Leave empty to switch it off.</p>
+    <div class="grid">
+      <div class="full"><label>LibreTranslate address (e.g. http://192.168.1.10:5000)</label><input name="translate_url"></div>
+      <div class="secret full"><label>API key (only for an online server)</label><input name="translate_key" type="password"><button type="button" onclick="peek(this)">show</button></div>
+    </div>
   </section>
 
   <section>
@@ -429,6 +441,7 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
       <div><label>Intro/credits: check the whole library every (hours, 0 = off)</label><input name="detect_sweep_hours" type="number" min="0" max="168"></div>
       <div><label>Library scan (pictures and details) every day at (HH:MM, or off)</label><input name="metadata_scan_time" placeholder="03:30"></div>
       <div><label>Fill missing posters and plots from TMDB</label><select name="artfill"><option value="on">On</option><option value="off">Off</option></select></div>
+      <div><label>Music: Made for you (Daily Mix, Discover Weekly, Release Radar, On Repeat), built from your library</label><select name="music_mixes"><option value="on">On</option><option value="off">Off</option></select></div>
       <div><label>App updates for your devices come from</label><select name="app_updates_source">
         <option value="both">The bridge's update zip and GitHub Releases (the newest)</option>
         <option value="bridge">Only the bridge's update zip</option>
@@ -486,7 +499,19 @@ code{background:var(--bg2);padding:1px 6px;border-radius:6px}
       <div><label>TV refresh rate while a film, episode or channel plays</label><select name="box_refresh">
         <option value="match">Match the video (23.976 / 24 / 25 / 50 / 59.94 Hz: smooth motion, no judder)</option>
         <option value="off">Leave the TV as it is</option></select></div>
+      <div><label>A calm blue tint over the pictures behind the pages</label><select name="box_tint">
+        <option value="on">On</option><option value="off">Off: the usual navy</option></select></div>
+      <div><label>Motion (pages fade in and out)</label><select name="box_motion">
+        <option value="on">On</option><option value="off">Off: plain and quick</option></select></div>
+      <div><label>A soft tap sound on each press of the remote (through the TV)</label><select name="box_sounds">
+        <option value="on">On</option><option value="off">Off</option></select></div>
+      <div><label>Welcome (&quot;Good evening, …&quot; on Home)</label><select name="box_welcome">
+        <option value="on">On</option><option value="off">Off</option></select></div>
     </div>
+    <h3 style="margin-top:18px">streamincOS v2.0 features</h3>
+    <p class="hint">Each v2.0 feature of the TV box can be switched off here, for every box. Unticked = off.</p>
+    <input type="hidden" name="box_off">
+    <div class="feats"><fieldset class="feat"><legend>Home</legend><label><input type="checkbox" data-feat="hstatus" checked> A calm news line beside the greeting</label><label><input type="checkbox" data-feat="hupnew" checked> New episodes for you row</label><label><input type="checkbox" data-feat="hbecause" checked> Because you watched… row</label><label><input type="checkbox" data-feat="htonight" checked> Start now, see when it ends row</label><label><input type="checkbox" data-feat="hhave" checked> ✓ / ↓ marks on posters</label><label><input type="checkbox" data-feat="hedit" checked> Edit Home (hide and move rows)</label></fieldset><fieldset class="feat"><legend>Details</legend><label><input type="checkbox" data-feat="dends" checked> When it ends</label><label><input type="checkbox" data-feat="dwho" checked> Who at home has seen it</label><label><input type="checkbox" data-feat="dprev" checked> Where you left off</label><label><input type="checkbox" data-feat="dget" checked> ↓ Get it when not on your server</label><label><input type="checkbox" data-feat="dver" checked> Versions and extras</label><label><input type="checkbox" data-feat="dcoll" checked> Part of a collection</label><label><input type="checkbox" data-feat="rate" checked> Rate it yourself</label><label><input type="checkbox" data-feat="pdel" checked> ⋯ More (Delete for the owner)</label></fieldset><fieldset class="feat"><legend>Episodes</legend><label><input type="checkbox" data-feat="enext" checked> Up next card</label><label><input type="checkbox" data-feat="espoil" checked> No spoilers</label><label><input type="checkbox" data-feat="eair" checked> Air dates</label></fieldset><fieldset class="feat"><legend>Player</legend><label><input type="checkbox" data-feat="pchapn" checked> Chapter names</label><label><input type="checkbox" data-feat="pnight" checked> Night sound</label><label><input type="checkbox" data-feat="phand" checked> Continue on another screen</label><label><input type="checkbox" data-feat="pmoment" checked> Save this moment</label><label><input type="checkbox" data-feat="pstill" checked> Still watching?</label></fieldset><fieldset class="feat"><legend>Live TV</legend><label><input type="checkbox" data-feat="lcat" checked> Channel groups</label><label><input type="checkbox" data-feat="lgenre" checked> Colour by kind</label><label><input type="checkbox" data-feat="lmore" checked> Programme card</label><label><input type="checkbox" data-feat="lrec" checked> Record to your server</label></fieldset><fieldset class="feat"><legend>What to watch</legend><label><input type="checkbox" data-feat="wpick" checked> Pick for me</label></fieldset><fieldset class="feat"><legend>Downloads</legend><label><input type="checkbox" data-feat="dreq" checked> Your requests</label><label><input type="checkbox" data-feat="dstat" checked> Speeds and seeding</label></fieldset><fieldset class="feat"><legend>Search</legend><label><input type="checkbox" data-feat="srecent" checked> Recent searches</label></fieldset><fieldset class="feat"><legend>Person</legend><label><input type="checkbox" data-feat="pown" checked> On your server first</label><label><input type="checkbox" data-feat="pseen" checked> You've seen N</label></fieldset></div>
     <p class="hint">HDR films and series play in normal colours (tone-mapped to SDR): the box's display server can't
       switch the TV into HDR yet. Boxes apply the protection and screen settings within 15 minutes of picking them up; each box writes its state
       (now / from the next start) to the activity log. With protection on, updates still reach the real system
@@ -549,6 +574,7 @@ async function api(method, path, body){
   return data;
 }
 function values(){
+  F().elements.box_off.value = [...document.querySelectorAll("input[data-feat]")].filter(c => !c.checked).map(c => c.dataset.feat).join(",");
   const v = {}; for (const el of F().elements) if (el.name) v[el.name] = el.value;
   v.romanian_sources = [...document.querySelectorAll("input.ro:checked")].map(c => c.value).join(",");
   v.path_mappings = v.path_mappings.split("\n").map(l => l.trim()).filter(Boolean)
@@ -586,7 +612,9 @@ async function load(){
     if (v.music_url) test("music", true);
     if (v.music_api_key) test("aurral", true);
     if (v.remote_host) remoteCheck();
-    for (const n of ["artfill", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "box_sleep_tv", "box_refresh", "transcode_away", "transcode_home", "app_updates_source", "pair_outside"]) F().elements[n].value = v[n];
+    for (const n of ["artfill", "music_mixes", "app_updates_auto", "box_os_updates", "box_protect", "box_protect_restart", "box_screen", "box_sleep_tv", "box_refresh", "box_tint", "box_motion", "box_sounds", "box_welcome", "transcode_away", "transcode_home", "app_updates_source", "pair_outside"]) F().elements[n].value = v[n];
+    const off = (v.box_off || "").split(",");
+    for (const c of document.querySelectorAll("input[data-feat]")) c.checked = !off.includes(c.dataset.feat);
     holdDraw(v.app_updates_hold || "");
     $("#plain-port").textContent = location.port || (location.protocol === "https:" ? "443" : "80");
     homeRows = r.homeRows || []; homeRowsDraw();

@@ -140,7 +140,17 @@ fun MusicScreen(app: AppState) {
                 }
                 item { RequestedRow(app) }
                 val d = disc
-                if (d != null) item { DiscoverPlaylistRow(app, "Made for you", d.madeForYou) }
+                if (home.mixes.isNotEmpty()) item {
+                    Column {
+                        Text("Made for you", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = TextHi, modifier = Modifier.padding(start = 64.dp, top = 20.dp))
+                        LazyRow(contentPadding = PaddingValues(horizontal = 64.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            items(home.mixes, key = { it.id }) { p: MusicPlaylist ->
+                                CoverTile(app, p.cover, p.name, p.subtitle) { app.nav.navigate("music/playlist/${p.id}") }
+                            }
+                        }
+                    }
+                }
+                if (d != null) item { DiscoverPlaylistRow(app, if (home.mixes.isEmpty()) "Made for you" else "More for you", d.madeForYou) }
                 item { AlbumRow(app, "Recently added", home.newest) }
                 if (d != null) {
                     item { DiscoverPlaylistRow(app, "Playlists", d.playlists) }

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -232,6 +233,11 @@ class Backend(QObject):
         if saver != getattr(self, "_saver", None):
             self._saver = saver
             self.stateChanged.emit()
+        look = {k: c.get(k, d) != "off" for k, d in (("tint", "on"), ("motion", "on"), ("sounds", "off"), ("welcome", "on"))}
+        look["off"] = [str(x) for x in c.get("off") or [] if isinstance(x, str)]
+        if look != getattr(self, "_look", None):
+            self._look = look
+            self.stateChanged.emit()
         # system updates: streamincos reads this file (strictly: mode=restart|install|off, time=HH:MM)
         mode = c.get("osUpdates") if c.get("osUpdates") in ("restart", "install", "off") else None
         at = c.get("osUpdateTime") if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(c.get("osUpdateTime", ""))) else None
@@ -258,6 +264,21 @@ class Backend(QObject):
     retrySeconds = Property(int, lambda s: s._retry, notify=stateChanged)
     screensaverMinutes = Property(int, lambda s: s._saver[0], notify=stateChanged)     # 0 = no screensaver
     sleepTv = Property(str, lambda s: s._saver[1], notify=stateChanged)                # the sleep timer: "standby" the TV too
+    look = Property(str, lambda s: json.dumps(s._look), notify=stateChanged)            # v2.0 look and feature switches (Control)
+
+    TAP = os.path.join(os.path.dirname(__file__), "sounds", "tap.wav")
+
+    @Slot()
+    def tap(self):
+        """The soft tap sound (Control → Sounds); needs aplay, quietly nothing without it."""
+        now = time.monotonic()
+        if not self._look.get("sounds") or now - getattr(self, "_tapped", 0) < 0.08 or not shutil.which("aplay"):
+            return
+        self._tapped = now
+        try:
+            subprocess.Popen(["aplay", "-q", self.TAP], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
 
     def _report(self, kind: str, text: str, level: str = "info") -> None:
         """Tell the bridge what the box did by itself (the owner's activity log). Never fails."""

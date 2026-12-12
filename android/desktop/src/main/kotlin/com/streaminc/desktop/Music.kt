@@ -234,7 +234,16 @@ fun MusicTab(app: DesktopState) {
             Box(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item { RequestedRow(app) }
-                if (d != null) item { DiscoverPlaylistRow(app, "Made for you", d.madeForYou) }
+                if (h.mixes.isNotEmpty()) item {
+                    Section("Made for you") {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            items(h.mixes, key = { it.id }) { p ->
+                                AlbumTile(app, p.cover, p.name, p.subtitle) { app.go(Route.MusicTracks(p.id, playlist = true)) }
+                            }
+                        }
+                    }
+                }
+                if (d != null) item { DiscoverPlaylistRow(app, if (h.mixes.isEmpty()) "Made for you" else "More for you", d.madeForYou) }
                 item { AlbumRow(app, "Recently added", h.newest) }
                 if (d != null) {
                     item { DiscoverPlaylistRow(app, "Playlists", d.playlists) }

@@ -8,6 +8,7 @@ Item {
     property real progress: -1
     property string caption: ""
     property bool wide: false
+    property bool marks: typeof app !== "undefined" && app.on !== undefined && app.on("hhave")    // v2.0 ✓ / ↓ corner marks
     width: wide ? 400 : 220
     height: (wide ? 225 : 330) + 84
     z: focused ? 2 : 1
@@ -50,9 +51,17 @@ Item {
                    color: card.item && card.item.badge === "NEW" ? Theme.navy900 : Theme.gold; font.pixelSize: 18; font.weight: Font.Bold; font.letterSpacing: 1 }
         }
         Rectangle {
-            visible: !!(card.item && card.item.hasFile)
+            visible: !!(card.item && card.item.hasFile) && !card.marks
             anchors { right: parent.right; top: parent.top; margins: 10 }
             width: 18; height: 18; radius: 9; color: Theme.accent
+        }
+        Rectangle {        // v2.0: ✓ on your server / ↓ can be fetched (titles from the internet rows)
+            readonly property string mark: !card.marks || !card.item || (card.item.type !== "movie" && card.item.type !== "series") ? ""
+                                           : card.item.hasFile ? "✓" : (!card.item.inLibrary && !card.item.upcoming && app.canDownload ? "↓" : "")
+            visible: mark !== ""
+            anchors { right: parent.right; top: parent.top; margins: 10 }
+            width: 36; height: 36; radius: 18; color: mark === "✓" ? Theme.accent : "#d9081226"
+            Text { anchors.centerIn: parent; text: parent.mark; color: parent.mark === "✓" ? Theme.navy900 : Theme.textHi; font.pixelSize: 22; font.weight: Font.Bold }
         }
     }
     // the name, then the year / role / details underneath (like Plex)

@@ -77,6 +77,14 @@ FocusScope {
             Btn { small: true; text: (page.service === "" ? "Popular anywhere" : "Popular on " + page.label("service", page.service)) + "  ▾"; primary: page.service !== ""; onClicked: page.picker = "service" }
             Btn { small: true; text: "✕  Clear"; visible: page.genre !== "" || page.decade !== "" || page.rating !== "" || page.service !== ""
                   onClicked: { page.genre = ""; page.decade = ""; page.rating = ""; page.service = ""; page.reload(); filters.focusFirst() } }
+            // v2.0 Pick for me: one title from what's shown, on your server first, not watched yet
+            Btn { small: true; text: "🎲  Pick for me"; visible: app.on("wpick") && page.items.length > 0
+                  onClicked: {
+                      var fresh = page.items.filter(function (t) { return !app.watched(t.type === "series" ? "series" : "movie", t.type === "series" ? t.tvdbId : t.tmdbId) })
+                      var mine = fresh.filter(function (t) { return t.hasFile })
+                      var pool = mine.length ? mine : (fresh.length ? fresh : page.items)
+                      app.openItem(pool[Math.floor(Math.random() * pool.length)])
+                  } }
             Keys.onUpPressed: tabs.focusFirst()
             Keys.onDownPressed: if (grid.count) grid.forceActiveFocus()
         }

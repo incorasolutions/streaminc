@@ -18,13 +18,18 @@ FocusScope {
     // title: whatever ends up selected (picked, automatic, or switched to in the player) is remembered on the bridge.
     property var addedSubs: ({})
     property string savedSubId: ""
-    function subTitle(s) { return (s.label || s.langName || "Subtitle") + " · " + (s.provider || "") }
+    // v2.0: "✓ this file" (matched to this exact file by its fingerprint), "other release" (by title), or translated
+    function matchNote(s) { return s.translate ? "translated from English" : s.match === "file" ? "✓ this file" : s.match === "title" ? "other release" : "" }
+    function subTitle(s) { return [(s.label || s.langName || "Subtitle"), s.provider || "", matchNote(s)].filter(function (x) { return x }).join(" · ") }
     function addSub(s) {
         var m = addedSubs; m[subTitle(s)] = s; addedSubs = m
-        player.command(["sub-add", api.relay("/api/subtitles/file/" + encodeURIComponent(s.id)), "select", subTitle(s), s.lang])
+        player.command(["sub-add", api.relay("/api/subtitles/file/" + encodeURIComponent(s.id) + (s.translate ? "?translate=" + s.translate : "")), "select", subTitle(s), s.lang])
     }
+    // no subtitles in your language at all: the English one, translated by the bridge (Settings: Translate when missing)
+    function translated(s) { return Object.assign({}, s, { translate: subLang, lang: subLang, langName: subLang.toUpperCase(), label: s.label || "English" }) }
+    readonly property bool canTranslate: app.features.translate === true && subLang !== "" && subLang !== "en"
     function remember(s) {
-        if (!s || !s.id || s.id === savedSubId) return
+        if (!s || !s.id || s.translate || s.id === savedSubId) return
         savedSubId = s.id
         app.send("PUT", "/api/subtitles/saved/" + target.kind + "/" + target.id,
                  { id: s.id, lang: s.lang, langName: s.langName, provider: s.provider, label: s.label, offset: s.offset || 0, off: false }, function () {}, function () {})
@@ -93,10 +98,20 @@ FocusScope {
         if (!nextEp) return
         if (player.duration > 0) api.saveProgress(JSON.stringify(target), player.duration, player.duration)
         next = nextEp
-        playNext()
+        playNext(true)
     }
 
+    property bool flagsSent: false
+    property bool handedOff: false
+    // ★ Save this moment: kept per profile on the bridge (the details page and every device see them)
+    function saveMoment(sec) {
+        var key = target.kind + ":" + target.id, have = ((app.watchDoc.moments || {})[key] || {}).t || []
+        var body = { moments: {} }; body.moments[key] = { t: have.concat([sec]).slice(-50), at: Date.now() }
+        app.send("PUT", "/api/watch", body, function (d) { if (d) app.watchDoc = d }, function () {})
+        player.command(["script-message-to", "streaminc", "streaminc-note", "★ Moment saved at " + Theme.time(sec)])
+    }
     function begin(from) {
+        flagsSent = false
         status = "Starting…"
         segs = null; nextEp = null; segsSent = false; segsRetried = false
         loadSegments()
@@ -135,14 +150,15 @@ FocusScope {
         var t = target
         app.get("/api/subtitles/" + t.kind + "/" + t.id + "?langs=" + encodeURIComponent(subLang + ",en"), function (r) {
             var list = (r && r.subtitles) || []
-            for (var j = 0; j < list.length; j++) {
-                var s = list[j]
-                if (!s.limited && api.sameLanguage(s.lang, subLang) && player.running && page.target === t) {
-                    page.addSub(s)          // the first of the best service (the bridge's order), remembered
-                    page.remember(s)
-                    player.command(["show-text", "Subtitles: " + (s.langName || s.lang) + " · " + s.provider + " · " + (s.label || ""), 3000])
-                    return
-                }
+            var mine = list.filter(function (s) { return !s.limited && api.sameLanguage(s.lang, subLang) })
+            // the one matched to this very file first, then the bridge's order
+            mine.sort(function (a, b) { return (b.match === "file") - (a.match === "file") })
+            var s = mine[0]
+            if (!s && page.canTranslate) { var en = list.filter(function (x) { return !x.limited && api.sameLanguage(x.lang, "en") })[0]; if (en) s = page.translated(en) }
+            if (s && player.running && page.target === t) {
+                page.addSub(s)          // the first of the best service (the bridge's order), remembered
+                page.remember(s)
+                player.command(["show-text", "Subtitles: " + page.subTitle(s), 3000])
             }
         }, function () {})
     }
@@ -158,24 +174,34 @@ FocusScope {
             found = (r && r.subtitles) || []
             if (!found.length && r && r.message) { player.command(["script-message-to", "streaminc", "streaminc-note", r.message]); return }
             var list = found.slice(0, 60).map(function (s) {
-                return { id: s.id, label: s.provider + " · " + (s.langName || s.lang) + " · " + (s.label || "") + (s.limited ? " (limit reached)" : "") }
+                return { id: s.id, label: s.provider + " · " + (s.langName || s.lang) + " · " + (s.label || "") + (page.matchNote(s) ? "  ·  " + page.matchNote(s) : "") + (s.limited ? " (limit reached)" : "") }
             })
+            if (page.canTranslate && !found.some(function (s) { return api.sameLanguage(s.lang, subLang) }))
+                found.filter(function (s) { return !s.limited && api.sameLanguage(s.lang, "en") }).slice(0, 3).forEach(function (s) {
+                    list.unshift({ id: "tr:" + s.id, label: subLang.toUpperCase() + " · translated from English · " + s.provider + " · " + (s.label || "") }) })
             player.command(["script-message-to", "streaminc", "streaminc-results", JSON.stringify(list)])
         }, function (m) { player.command(["script-message-to", "streaminc", "streaminc-note", m]) })
     }
     function pickSubtitle(id) {
-        var s = null
+        var s = null, tr = id.indexOf("tr:") === 0
+        if (tr) id = id.slice(3)
         for (var i = 0; i < found.length; i++) if (found[i].id === id) s = found[i]
         if (!s) return
+        if (tr) s = translated(s)
         addSub(s)
-        player.command(["script-message-to", "streaminc", "streaminc-note", "Subtitles: " + (s.langName || s.lang) + " · " + s.provider + " · " + (s.label || "")])
+        player.command(["script-message-to", "streaminc", "streaminc-note", "Subtitles: " + subTitle(s)])
         remember(s)
     }
     Connections {
         target: player
-        function onChanged() { if (!page.autoSubsDone) page.autoSubtitle(); page.followSelection(); page.sendSegments(); page.retrySegments() }
+        function onChanged() {
+            if (player.running && !page.flagsSent) { page.flagsSent = true; player.command(["script-message-to", "streaminc", "streaminc-flags", JSON.stringify(app.look.off || [])]) }
+            if (!page.autoSubsDone) page.autoSubtitle(); page.followSelection(); page.sendSegments(); page.retrySegments()
+        }
         function onAsked(what, arg) {
             if (what === "subtitles") page.findSubtitles()
+            else if (what === "moment") page.saveMoment(parseInt(arg))
+            else if (what === "handoff") { page.save(); page.handedOff = true; player.stop() }
             else if (what === "next") page.playNextNow()
             else if (what === "pick") page.pickSubtitle(arg)
         }
@@ -186,6 +212,8 @@ FocusScope {
                 app.send("POST", "/api/burn/" + page.target.kind + "/" + page.target.id + "/finished",
                          { positionMs: Math.round((reason === "eof" ? duration : position) * 1000), durationMs: Math.round(duration * 1000) },
                          function (r) { if (r && r.burned) app.toast("Watched: burned (deleted, nothing kept).") }, function () {})
+            if (page.handedOff) { page.handedOff = false; app.toast("Saved at " + Theme.time(position) + ": open it on your phone or another screen and choose Resume"); app.back(); return }
+            if (reason !== "eof") page.autoPlayed = 0
             if (reason === "eof" && !page.target.burn && !app.sleeping) page.upNext()
             else if (reason === "error") { app.toast("This file can't be played right now."); app.back() }
             else app.back()
@@ -199,10 +227,16 @@ FocusScope {
         app.get("/api/episode/" + target.id + "/next", function (r) {
             var n = r && r.next
             if (!n || !n.hasFile) { app.back(); return }
-            next = n; countdown = 10; nextTimer.restart(); nextBtns.focusFirst()
+            next = n; countdown = 10; nextBtns.focusFirst()
+            // Still watching? after 3 episodes in a row with nobody touching the remote, the next one waits for OK
+            stillAsk = app.on("pstill") && autoPlayed >= 3
+            if (!stillAsk) nextTimer.restart()
         }, function () { app.back() })
     }
-    function playNext() {
+    property int autoPlayed: 0
+    property bool stillAsk: false
+    function playNext(byHand) {
+        autoPlayed = byHand ? 0 : autoPlayed + 1; stillAsk = false
         var n = next; next = null; nextTimer.stop()
         target = { kind: "episode", id: n.id, title: (n.seriesTitle ? n.seriesTitle + " · " : "") + "S" + n.seasonNumber + "E" + n.episodeNumber + (n.title ? " · " + n.title : ""),
                    poster: target.poster, parentTvdbId: n.tvdbId || target.parentTvdbId }
@@ -226,11 +260,11 @@ FocusScope {
         anchors.fill: parent; color: Theme.navy950
         Column {
             anchors.centerIn: parent; spacing: 30
-            Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Next episode in " + page.countdown; color: Theme.muted; font.pixelSize: 32 }
+            Text { anchors.horizontalCenter: parent.horizontalCenter; text: page.stillAsk ? "Still watching?" : "Next episode in " + page.countdown; color: page.stillAsk ? Theme.textHi : Theme.muted; font.pixelSize: page.stillAsk ? 44 : 32 }
             Text { anchors.horizontalCenter: parent.horizontalCenter; text: page.next ? "S" + page.next.seasonNumber + "E" + page.next.episodeNumber + "  " + (page.next.title || "") : ""; color: Theme.textHi; font.pixelSize: 48; font.weight: Font.Bold }
             BtnRow {
                 id: nextBtns; anchors.horizontalCenter: parent.horizontalCenter
-                Btn { text: "▶  Play now"; primary: true; onClicked: page.playNext() }
+                Btn { text: page.stillAsk ? "▶  Yes, play it" : "▶  Play now"; primary: true; onClicked: page.playNext(true) }
                 Btn { text: "Back"; onClicked: { nextTimer.stop(); page.next = null; app.back() } }
             }
         }

@@ -266,7 +266,7 @@ steps = [
     (800, lambda: check("back up: the series' title in view", page_scroll() == 0, page_scroll())),
     (0, lambda: (key(Qt.Key_Escape), key(Qt.Key_Escape))),
     (1000, lambda: (key(Qt.Key_Up, 8), key(Qt.Key_Right, 3), key(Qt.Key_Return))),               # Live TV
-    (1500, lambda: (check("live", page() == "LivePage", page()), check("the top bar keeps the remote", focus_in_top_bar(), ""), shot("16-live"), key(Qt.Key_Down), key(Qt.Key_Return))),
+    (1500, lambda: (check("live", page() == "LivePage", page()), check("the top bar keeps the remote", focus_in_top_bar(), ""), shot("16-live"), key(Qt.Key_Down, 2), key(Qt.Key_Return))),   # ↓ the groups, ↓ the channels
     (3500, lambda: (check("live player", page() == "LivePlayerPage", page()), check("live plays", player.property("position") > 0.3, player.property("position")),
                     shot("17-live-player"), player.command(["playlist-next"]))),
     (3000, lambda: (check("channel down", backend.setting("liveChannel") == "c2", backend.setting("liveChannel")), key(Qt.Key_Escape))),
@@ -278,7 +278,7 @@ steps = [
                     check("music plays", player.property("music") and player.property("running") and player.property("position") > 0.3, player.property("position")),
                     check("play counted", len(state()["music_played"]) >= 1, state()["music_played"]),
                     shot("19-now-playing"), key(Qt.Key_Escape))),
-    (1200, lambda: (check("music keeps playing while browsing", page() == "MusicPage" and player.property("running"), page()), key(Qt.Key_Down), key(Qt.Key_Return))),  # Made for you
+    (1200, lambda: (check("music keeps playing while browsing", page() == "MusicPage" and player.property("running"), page()), key(Qt.Key_Down), key(Qt.Key_Right, 2), key(Qt.Key_Return))),  # Made for you: past the 2 mixes
     (2000, lambda: (check("aurral playlist", page() == "MusicTracksPage", page()), shot("20-made-for-you"), key(Qt.Key_Right, 2), key(Qt.Key_Return))),   # Get playlist
     (1500, lambda: (check("playlist got", "mfy:1" in state()["music_got"], state()["music_got"]), key(Qt.Key_Escape))),
     (1000, lambda: (key(Qt.Key_Down), key(Qt.Key_Return))),                                 # Recently added: Album One
@@ -310,7 +310,7 @@ steps = [
     (0, lambda: key(Qt.Key_Up, 12)),
     (900, lambda: (check("title from what to watch", page() == "DetailsPage", page()),
                     check("rows after cast & crew", [r.toVariant()["title"] if hasattr(r, "toVariant") else r["title"] for r in var(nav.property("currentItem").property("rows"))][:4]
-                          == ["Trailers & extras  ·  YouTube", "The Matrix Collection", "More like this", "More from this cast & crew"],
+                          == ["Trailers & extras  ·  YouTube", "Extras on your server", "The Matrix Collection", "More like this"],
                           [r["title"] for r in var(nav.property("currentItem").property("rows"))]),
                     check("reviews", len(var(nav.property("currentItem").property("reviewList"))) == 1, ""),
                     key(Qt.Key_Down, 2))),
@@ -343,6 +343,30 @@ steps = [
     (1500, lambda: (shot("30-screensaver"), qml("app.saverAfter = 0"), key(Qt.Key_Escape))),
     (900, lambda: check("a key closes the screensaver and does nothing else",
                         remote.property("saver") is False and page() == marks["page"], (remote.property("saver"), page()))),
+    # ---------------------------------------------------------------- v2.0
+    (0, lambda: qml("app.home()")),
+    (2500, lambda: (check("v2 home: Start now, see when it ends", "Start now, see when it ends" in [r["title"] for r in rows()], [r["title"] for r in rows()]),
+                    check("v2 home: New episodes for you", "New episodes for you" in [r["title"] for r in rows()], [r["title"] for r in rows()]),
+                    check("v2 home: news line", "downloading" in (win.findChild(QObject, "homeNews").property("text") or ""), win.findChild(QObject, "homeNews").property("text")),
+                    shot("40-v2-home"), qml("nav.currentItem.editRow('hide')"))),
+    (1200, lambda: (check("v2 edit home: a row hidden, kept on the bridge", len(state()["watch"].get("layout", {}).get("hidden", [])) == 1, state()["watch"].get("layout")),
+                    qml("nav.currentItem.editRow('all')"))),
+    (1200, lambda: (check("v2 edit home: all rows back", state()["watch"]["layout"]["hidden"] == [], state()["watch"].get("layout")),
+                    qml("void app.push('DetailsPage.qml', {kind: 'movie', tmdbId: 603})"))),
+    (2500, lambda: (check("v2 details: who at home", "Sam has seen it" in (win.findChild(QObject, "detailsWho").property("text") or ""), win.findChild(QObject, "detailsWho").property("text")),
+                    check("v2 details: extras row", "Extras on your server" in page_rows(), page_rows()),
+                    shot("41-v2-details"), qml("nav.currentItem.rate()"))),
+    (1200, lambda: (check("v2 details: your rating kept", state()["watch"].get("rates", {}).get("movie:603", {}).get("r") == 1, state()["watch"].get("rates")),
+                    qml("nav.currentItem.children.length >= 0"), win.findChild(QObject, "detailsMore").setProperty("visible", True), shot("42-v2-more"),
+                    win.findChild(QObject, "detailsMore").setProperty("visible", False), qml("void app.push('LivePage.qml')"))),
+    (2000, lambda: (check("v2 live: channel groups", win.findChild(QObject, "liveGroups").property("visible") is True, ""),
+                    key(Qt.Key_Down, 2), key(Qt.Key_Right))),
+    (800, lambda: (check("v2 live: programme card", win.findChild(QObject, "liveCard").property("visible") is True, ""),
+                   shot("43-v2-live-card"), key(Qt.Key_Down), key(Qt.Key_Return))),
+    (1200, lambda: (check("v2 live: recorded to the server", [r.get("eventId") for r in state().get("recordings", [])] in ([11], [21]), state().get("recordings")),
+                    shot("44-v2-live-groups"), qml("void app.push('DownloadsPage.qml')"))),
+    (2000, lambda: (check("v2 downloads page", page() == "DownloadsPage" and len(var(cur("downloading")) or []) == 1, var(cur("downloading"))),
+                    shot("45-v2-downloads"))),
     (800, lambda: app.quit()),
 ]
 

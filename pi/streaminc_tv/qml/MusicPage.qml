@@ -43,7 +43,8 @@ FocusScope {
                                        : { go: "note", note: (r.title || "") + ": " + r.status, cover: r.cover, title: r.title || r.artist, subtitle: badge + r.status }
         }))
         function lists(l) { return (l || []).map(function (p) { return { go: "discover", id: p.id, cover: p.cover, title: p.name, subtitle: p.subtitle || "" } }) }
-        if (d) add("Made for you", lists(d.madeForYou))
+        var mixes = (h.mixes || []).map(function (p) { return { go: "playlist", id: p.id, cover: p.cover, title: p.name, subtitle: p.subtitle || "" } })
+        add("Made for you", mixes.concat(d ? lists(d.madeForYou) : []))
         add("Recently added", app.albumTiles(h.newest))
         if (d) {
             add("Playlists", lists(d.playlists))

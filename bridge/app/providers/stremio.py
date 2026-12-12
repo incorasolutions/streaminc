@@ -30,6 +30,8 @@ class StremioAddon(Provider):
         extra = [f"filename={quote(q.filename)}"] if q.filename else []
         if q.size:
             extra.append(f"videoSize={q.size}")
+        if q.hash:
+            extra.append(f"videoHash={q.hash}")
         urls = [f"{self.base}/subtitles/{q.kind}/{quote(vid)}" + (f"/{'&'.join(extra)}" if extra else "") + ".json"]
         if extra:
             urls.append(f"{self.base}/subtitles/{q.kind}/{quote(vid)}.json")
@@ -43,5 +45,7 @@ class StremioAddon(Provider):
                 return [Found(
                     url=s["url"], lang=s.get("lang", ""),
                     label=s.get("subtitleFileName") or s.get("movieReleaseName") or s.get("releaseGroup") or "",
+                    # OpenSubtitles marks a fingerprint match ("m": "h" / moviehash_match): made for this exact file
+                    extra={"hash": True} if s.get("m") == "h" or s.get("moviehash_match") else {},
                 ) for s in subs if s.get("url")]
         return []

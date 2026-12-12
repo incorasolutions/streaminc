@@ -27,6 +27,7 @@ from . import ratings as ext_ratings
 from . import tvheadend as tvh_mod
 from . import music as music_mod
 from . import music_requests as mreq
+from . import music_mixes as mixes
 from . import discover as discovery
 from . import libraries as libs
 from . import meta as tmeta
@@ -46,6 +47,7 @@ from . import appupdates
 from . import metastore
 from . import artfill
 from . import activity as actlog
+from . import translate as translate_mod
 from . import upcoming
 from . import collections as colls
 from . import burn as burn_mod
@@ -55,7 +57,7 @@ from .transmission import Transmission, TransmissionError
 from .config import settings
 from .qbit import QbitClient, QbitError
 
-VERSION = "1.0-v0013.s0008.t0001.m0001.b0018.os0007"
+VERSION = "2.0"
 from contextlib import asynccontextmanager
 
 
@@ -135,6 +137,7 @@ tvh = make_tvh(settings)
 
 
 def make_music(s) -> music_mod.Subsonic:
+    mixes.forget()
     return music_mod.Subsonic(s.music_url, s.music_user, s.music_pass)
 
 
@@ -405,7 +408,8 @@ async def health(request: Request):
 def _features(u: dict | None) -> dict:
     """Optional add-ons that are on, for this account (invited users get what their invite allows)."""
     f = {"liveTv": tvh.enabled, "music": music.enabled, "musicRequests": music_req.enabled, "requests": True,
-         "audioLanguage": settings.audio_language, "burn": prowlarr2.enabled and burn_dl().enabled}
+         "audioLanguage": settings.audio_language, "burn": prowlarr2.enabled and burn_dl().enabled,
+         "translate": translate_mod.enabled()}
     if u is not None:
         f["liveTv"] = f["liveTv"] and bool(u.get("liveTv"))
         f["music"] = f["music"] and bool(u.get("music"))
@@ -1076,6 +1080,63 @@ async def stream_movie(tmdb_id: int, request: Request):
     if src.torrent:
         await qbit.ensure_streaming_mode(src.torrent.hash, src.torrent.file_index)
     return await streaming.serve(src, request, qbit)
+
+
+EXTRA_DIRS = {"extras": "Extra", "featurettes": "Featurette", "behind the scenes": "Behind the scenes",
+              "deleted scenes": "Deleted scene", "interviews": "Interview", "scenes": "Scene", "shorts": "Short",
+              "trailers": "Trailer", "other": "Extra"}
+VIDEO_EXT = (".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".webm")
+
+
+def _extras(movie_file: str) -> list[dict]:
+    """Extras next to the film, in the usual folders (Extras, Featurettes, Behind The Scenes, Deleted Scenes…):
+    [{n, title, kind, size, path}]. Only video files inside the film's own folder are listed (and can be played)."""
+    import os
+    folder = _os_path.dirname(settings.map_path(movie_file))
+    out = []
+    try:
+        subs_ = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    for d in subs_:
+        kind = EXTRA_DIRS.get(d.lower())
+        full = _os_path.join(folder, d)
+        if not kind or not _os_path.isdir(full):
+            continue
+        for f in sorted(os.listdir(full)):
+            p = _os_path.join(full, f)
+            if f.lower().endswith(VIDEO_EXT) and _os_path.isfile(p):
+                out.append({"n": len(out), "title": _os_path.splitext(f)[0].replace(".", " ").replace("_", " "),
+                            "kind": kind, "size": _os_path.getsize(p), "path": p})
+    return out[:40]
+
+
+@app.get("/api/movie/{tmdb_id}/versions", dependencies=auth)
+async def movie_versions(tmdb_id: int):
+    """Versions and extras (details page): the film's file (quality, size, picture and sound) and its extras."""
+    m = await _movie_in_library(tmdb_id)
+    f = (m or {}).get("movieFile") if m and m.get("hasFile") else None
+    if not f:
+        return {"versions": [], "extras": []}
+    mi = f.get("mediaInfo") or {}
+    v = {"quality": ((f.get("quality") or {}).get("quality") or {}).get("name") or "", "size": f.get("size") or 0,
+         "resolution": mi.get("resolution") or "", "video": mi.get("videoCodec") or "",
+         "hdr": mi.get("videoDynamicRangeType") or mi.get("videoDynamicRange") or "",
+         "audio": " ".join(x for x in (mi.get("audioCodec") or "", str(mi.get("audioChannels") or "")) if x),
+         "edition": f.get("edition") or "", "languages": [x.get("name") for x in f.get("languages") or [] if x.get("name")]}
+    ex = await asyncio.to_thread(_extras, f.get("path") or "")
+    return {"versions": [v], "extras": [{k: e[k] for k in ("n", "title", "kind", "size")} for e in ex]}
+
+
+@app.api_route("/stream/extra/{tmdb_id}/{n}", methods=["GET", "HEAD"], dependencies=auth)
+async def stream_extra(tmdb_id: int, n: int, request: Request):
+    m = await _movie_in_library(tmdb_id)
+    f = (m or {}).get("movieFile") if m and m.get("hasFile") else None
+    ex = await asyncio.to_thread(_extras, (f or {}).get("path") or "") if f else []
+    if not 0 <= n < len(ex):
+        raise HTTPException(404, "No such extra")
+    e = ex[n]
+    return await streaming.serve(streaming.Source(candidates=[e["path"]], size=e["size"], name=_os_path.basename(e["path"])), request, qbit)
 
 
 # --------------------------------------------------------------------------- series
@@ -1948,13 +2009,14 @@ async def music_home():
     newest, frequent, recent, random_, lists = await asyncio.gather(
         safe(music.album_list("newest"), []), safe(music.album_list("frequent"), []),
         safe(music.album_list("recent"), []), safe(music.album_list("random"), []), safe(music.playlists(), []))
+    made = await safe(mixes.cards(music), []) if settings.music_mixes == "on" else []
     if not (newest or random_ or lists):
         try:
             await music.ping()
         except music_mod.SubsonicError as e:
             raise HTTPException(502, str(e))
     return {"enabled": True, "newest": newest, "frequent": frequent, "recent": recent, "random": random_,
-            "playlists": lists}
+            "playlists": lists, "mixes": made}
 
 
 @app.get("/api/music/artists", dependencies=music_ok)
@@ -1974,6 +2036,8 @@ async def music_album(album_id: str):
 
 @app.get("/api/music/playlist/{playlist_id}", dependencies=music_ok)
 async def music_playlist(playlist_id: str):
+    if mixes.is_mix(playlist_id):
+        return await _music_call(lambda: mixes.playlist(music, playlist_id))
     return await _music_call(lambda: music.playlist(playlist_id))
 
 
@@ -2246,12 +2310,38 @@ async def live_channels():
         fallback = await asyncio.wait_for(tvh.fallback_profile(), timeout=5)
     except Exception:  # noqa: BLE001
         fallback = None
+    try:
+        tags = await asyncio.wait_for(tvh.tags(), timeout=5)
+    except Exception:  # noqa: BLE001 - groups are a nicety
+        tags = {}
     out = []
     for c in chans:
         g = epg.get(c["id"], {})
         out.append({"id": c["id"], "number": c["number"], "name": c["name"], "logo": _logo_url(c.get("icon")),
-                    "now": g.get("now"), "next": g.get("next")})
+                    "now": g.get("now"), "next": g.get("next"),
+                    "groups": [tags[t] for t in c.get("tags") or [] if t in tags]})
     return {"enabled": True, "channels": out, "fallbackProfile": fallback}
+
+
+class RecordBody(BaseModel):
+    eventId: int = 0
+    every: bool = False
+    cancel: str = ""
+
+
+@app.post("/api/live/record", dependencies=live_ok)
+async def live_record(body: RecordBody, request: Request):
+    """Record a programme to the server (Tvheadend's DVR): once, or every time it's on; or stop a scheduled one."""
+    if _profile(request).get("kids"):
+        raise HTTPException(403, "Not from a Kids profile")
+    try:
+        if body.cancel:
+            return await tvh.cancel(body.cancel)
+        if not body.eventId:
+            raise HTTPException(400, "Which programme?")
+        return await tvh.record(body.eventId, body.every)
+    except tvh_mod.TvhError as e:
+        raise HTTPException(502, str(e))
 
 
 @app.get("/api/live/schedule/{channel_id}", dependencies=live_ok)
@@ -2527,7 +2617,7 @@ async def episode_segments(episode_id: int, tvdb: int | None = None):
 @app.put("/api/markers/{kind}/{item_id}", dependencies=owner)
 async def put_markers(kind: str, item_id: int, values: dict[str, Any]):
     """Remember where the intro / credits are for a whole series (kind=series, TVDB id) or a movie (kind=movie).
-    A value of null clears it. (No DELETE routes exist on the bridge on purpose.)"""
+    A value of null clears it. (No DELETE routes exist on the bridge on purpose; the owner's Delete is a confirmed POST.)"""
     if kind not in ("series", "movie"):
         raise HTTPException(400, "kind must be series or movie")
     data = _load_markers()
@@ -2955,16 +3045,25 @@ async def series_location(tvdb_id: int, root: str):
 # --------------------------------------------------------------------------- subtitles
 
 @app.get("/api/subtitles/file/{sid}", dependencies=auth)
-async def subtitle_file(sid: str, offset: int = 0):
-    """offset: milliseconds to shift the subtitle (positive = later), for the sync control."""
+async def subtitle_file(sid: str, offset: int = 0, translate: str = ""):
+    """offset: milliseconds to shift the subtitle (positive = later), for the sync control. translate: a language code
+    ("ro") to get it translated by the translation add-on (marked "translated" on the TV)."""
     try:
         text, mime = await subs.fetch(sid)
+        if translate:
+            if not translate_mod.enabled() or mime != "application/x-subrip":
+                raise HTTPException(409, "Subtitle translation isn't set up on the bridge")
+            src = (subs._results.get(sid) or {}).get("lang") or "en"
+            text = await translate_mod.srt(text, src, re.sub(r"[^a-z-]", "", translate.lower())[:5],
+                                           _os_path.join(subs._cache_dir(), f"{sid}.{translate[:5]}.srt"))
         if offset and mime == "application/x-subrip":
             text = subs.shift_srt(text, offset)
     except KeyError:
         raise HTTPException(404, "Unknown subtitle; open the subtitle menu again") from None
     except subs.SubtitleError as e:
         raise HTTPException(e.status, str(e)) from e
+    except HTTPException:
+        raise
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, f"Could not prepare the subtitle: {e}") from e
     return Response(content=text.encode("utf-8"), media_type=f"{mime}; charset=utf-8")
@@ -3020,6 +3119,8 @@ async def subtitle_search(kind: str, item_id: int, langs: str = ""):
         return {"subtitles": [], "message": "No subtitle services configured on the bridge setup page."}
     q.filename = src.name.removesuffix(".!qB") if src else ""
     q.size = src.size if src else 0
+    local = src.existing_path() if src and not src.torrent else None
+    q.hash = await asyncio.to_thread(subs.file_hash, local) if local else ""
     q.languages = [x for x in langs.split(",") if x]
     found = await subs.search(q)
     return {"subtitles": found[:80]}
@@ -3252,9 +3353,10 @@ async def certificate_ca():
 
 # --------------------------------------------------------------------------- Control + activity log
 
-CONTROL = ("pair_outside", "secure_listen", "secure_port", "home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "app_updates_auto",
+CONTROL = ("pair_outside", "secure_listen", "secure_port", "home_rows", "app_updates_source", "app_updates_hold", "cert_years", "cert_renew_days", "detect_sweep_hours", "metadata_scan_time", "artfill", "music_mixes", "app_updates_auto",
            "box_os_updates", "box_os_update_time", "box_protect", "box_protect_restart", "box_screen", "box_retry_seconds", "box_cache_gb", "box_details_days",
-           "box_screensaver", "box_sleep_tv", "box_refresh", "transcode_home", "transcode_away")
+           "box_screensaver", "box_sleep_tv", "box_refresh", "transcode_home", "transcode_away",
+           "box_tint", "box_motion", "box_sounds", "box_welcome", "box_off")
 
 
 @app.get("/api/home/rows/default", dependencies=owner)
@@ -3271,7 +3373,9 @@ async def box_control():
             "retrySeconds": settings.box_retry_seconds, "cacheGb": settings.box_cache_gb,
             "detailsDays": settings.box_details_days,
             "screensaverMinutes": settings.box_screensaver, "sleepTv": settings.box_sleep_tv,
-            "refresh": settings.box_refresh}
+            "refresh": settings.box_refresh,
+            "tint": settings.box_tint, "motion": settings.box_motion, "sounds": settings.box_sounds, "welcome": settings.box_welcome,
+            "off": [x for x in settings.box_off.split(",") if x.strip()]}
 
 
 class ActivityBody(BaseModel):
@@ -3490,6 +3594,61 @@ async def watch_put(body: dict[str, Any], request: Request):
         if isinstance(key, str) and burns.get(key):
             await _burn_delete(key)
     return out
+
+
+@app.get("/api/watch/household", dependencies=auth)
+async def watch_household(key: str, request: Request):
+    """Who else at home has seen this title (details page): the other profiles of this account, with Watched ✓, how far
+    they got and their own rating. A Kids profile sees nobody's (grown-ups' viewing stays private from children)."""
+    me = _profile(request)
+    if me.get("kids"):
+        return {"people": []}
+    acct = _account_id(request)
+    plist = (await asyncio.to_thread(_profiles_store().list, acct, "")).get("profiles") or []
+    store, out = _watch_store(), []
+    for p in plist:
+        if p["id"] == me["id"]:
+            continue
+        doc = await asyncio.to_thread(store.get, acct if p["id"] == profiles_mod.MAIN else f"{acct}.{p['id']}")
+        mark = (doc["marks"].get(key) or {}).get("w")
+        prog = ((doc["progress"].get(key) or {}).get("p") or {})
+        frac = prog.get("positionMs", 0) / prog["durationMs"] if isinstance(prog, dict) and prog.get("durationMs") else 0
+        rate = ((doc.get("rates") or {}).get(key) or {}).get("r")
+        if mark or frac > 0.02 or rate is not None:
+            out.append({"name": p["name"], "color": p.get("color", 0), "kids": bool(p.get("kids")), "watched": bool(mark),
+                        "progress": round(frac, 3) if not mark else 1.0, "rate": rate})
+    return {"people": out}
+
+
+class DeleteBody(BaseModel):
+    confirm: bool = False
+
+
+@app.post("/api/{kind}/{item_id:int}/delete", dependencies=owner)
+async def delete_title(kind: str, item_id: int, body: DeleteBody, request: Request):
+    """Delete from your server (v2.0, owner only, after a confirm on the TV). Radarr/Sonarr remove the title and move
+    its files to their Recycle bin, so it can be put back. If the recycle bin is off, nothing is deleted: the owner is
+    asked to turn it on first (Settings → Media Management → Recycle Bin). kind: movie (TMDB id) or series (TVDB id)."""
+    if kind not in ("movie", "series"):
+        raise HTTPException(404, "Unknown kind")
+    if not body.confirm:
+        raise HTTPException(400, "Confirm first")
+    if _profile(request).get("kids"):
+        raise HTTPException(403, "Not from a Kids profile")
+    arr = radarr if kind == "movie" else sonarr
+    mm = await arr.get("/config/mediamanagement")
+    if not (mm or {}).get("recycleBin"):
+        raise HTTPException(409, f"Turn on the Recycle bin in {'Radarr' if kind == 'movie' else 'Sonarr'} first "
+                                 "(Settings → Media Management), so a delete can be undone")
+    found = await arr.get("/movie" if kind == "movie" else "/series", **({"tmdbId": item_id} if kind == "movie" else {"tvdbId": item_id}))
+    found = [x for x in (found or []) if x.get("tmdbId" if kind == "movie" else "tvdbId") == item_id]
+    if not found:
+        raise HTTPException(404, "Not on your server")
+    title = found[0].get("title") or str(item_id)
+    await arr.delete(f"/{'movie' if kind == 'movie' else 'series'}/{found[0]['id']}", deleteFiles="true", addImportExclusion="false")
+    dev = (request.headers.get("x-streaminc-device") or "device")[:40]
+    actlog.log(dev, "delete", f"Deleted {title} (in the {'Radarr' if kind == 'movie' else 'Sonarr'} recycle bin)", "warning")
+    return {"ok": True, "title": title, "recycleBin": mm["recycleBin"]}
 
 
 @app.get("/api/users", dependencies=owner)

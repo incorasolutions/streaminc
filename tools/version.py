@@ -12,6 +12,7 @@ Each release raises the counters of the sections it changed. VERSION.json keeps 
   python3 tools/version.py show            print the forms
   python3 tools/version.py bump b v        raise sections b and v, then write the version into every app and the bridge
   python3 tools/version.py bump v --server   the same, but only the bridge / TV box changed (the apps keep theirs)
+  python3 tools/version.py release 2.0.1   from v2.0 on: the bridge and the TV box carry one plain number
   python3 tools/version.py apply           write the current version into every app and the bridge
 """
 import json
@@ -30,10 +31,14 @@ def load() -> dict:
 
 
 def full(d: dict) -> str:
+    if d.get("release"):            # from v2.0 on: one plain number (2.0, fixes 2.0.1, 2.0.2 …, bigger updates 2.1)
+        return d["release"]
     return d["product"] + "-" + ".".join(f"{k}{int(d[k]):04d}" for k in SECTIONS)
 
 
 def display(d: dict) -> str:
+    if d.get("release"):
+        return "v" + d["release"]
     return d["product"] + " · " + " ".join(f"{k}.{int(d[k]):04d}" for k in SECTIONS)
 
 
@@ -94,6 +99,12 @@ def main(argv: list[str]) -> None:
             d["apps"] = {k: d[k] for k in ("product",) + SECTIONS}
         else:                                                          # os. only: the apps stay as they are
             d.setdefault("apps", {k: (d[k] - 1 if k in argv[1:] else d[k]) for k in ("product",) + SECTIONS})
+        with open(FILE, "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=2)
+            f.write("\n")
+        apply(d)
+    elif cmd == "release":           # python3 tools/version.py release 2.0.1
+        d["release"] = argv[1]
         with open(FILE, "w", encoding="utf-8") as f:
             json.dump(d, f, indent=2)
             f.write("\n")

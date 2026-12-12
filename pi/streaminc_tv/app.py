@@ -110,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     bridge = Bridge(Store())
     relay = Relay(bridge)
     backend = Backend(bridge, args.name)
+    remote.tap = backend.tap
     player = Player(os.environ.get("XDG_RUNTIME_DIR") or folder())
     from . import ytdlp
     ytdlp.refresh_in_background(folder())     # trailers: an up-to-date yt-dlp (weekly)

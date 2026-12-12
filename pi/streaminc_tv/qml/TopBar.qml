@@ -19,6 +19,7 @@ FocusScope {
         Btn { property string key: "live"; text: "Live TV"; small: true; visible: app.features.liveTv === true; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("LivePage.qml") }
         Btn { property string key: "music"; text: app.musicOn ? "♪ Music" : "Music"; small: true; visible: app.features.music === true; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("MusicPage.qml") }
         Btn { property string key: "youtube"; text: "YouTube"; small: true; visible: !api.profileKids && api.setting("youtubeHidden") !== "1"; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("YouTubePage.qml") }
+        Btn { property string key: "downloads"; text: "Downloads"; small: true; visible: app.canDownload && (app.features.requests === true); primary: bar.current === key; onClicked: if (bar.current !== key) app.push("DownloadsPage.qml") }
         Btn { property string key: "settings"; text: "Settings"; small: true; primary: bar.current === key; onClicked: if (bar.current !== key) app.push("SettingsPage.qml") }
     }
     // The profile on the right is a button: Switch profile, Restart streaminc, Update the system, Restart / Turn off

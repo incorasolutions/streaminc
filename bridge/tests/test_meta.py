@@ -27,8 +27,12 @@ async def test_movie_meta():
                                {"site": "YouTube", "key": "trail1", "type": "Trailer", "official": True},
                                {"site": "Vimeo", "key": "x", "type": "Trailer"}]},
         "release_dates": {"results": [{"iso_3166_1": "US", "release_dates": [{"certification": "R"}]}]},
+        "images": {"logos": [{"file_path": "/de.png", "iso_639_1": "de", "vote_average": 9},
+                             {"file_path": "/en.svg", "iso_639_1": "en", "vote_average": 8},
+                             {"file_path": "/en.png", "iso_639_1": "en", "vote_average": 5}]},
     }})
     m = await meta.movie_meta(t, 603)
+    assert m["logo"] == d.IMG + "w500/en.png"          # English (the setting here), a PNG before an SVG
     assert m["imdbId"] == "tt0133093" and m["certification"] == "R" and m["tmdbRating"] == 8.2
     assert m["cast"][0] == {"id": 6384, "name": "Keanu Reeves", "role": "Neo", "photo": d.IMG + "w185/k.jpg"}
     assert [c["role"] for c in m["crew"]] == ["Director"]  # one entry per person

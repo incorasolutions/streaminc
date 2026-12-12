@@ -58,6 +58,25 @@ _results: dict[str, dict] = {}  # subtitle id -> {url, lang}
 _list_cache: dict[str, tuple[float, list]] = {}
 
 
+def file_hash(path: str) -> str:
+    """OpenSubtitles' fingerprint of a video file: size + the 64-bit sums of its first and last 64 KB (16 hex).
+    Subtitles found with it were made for this exact file, so they're in sync."""
+    import struct
+    try:
+        size = os.path.getsize(path)
+        if size < 131072:
+            return ""
+        h = size
+        with open(path, "rb") as f:
+            for where in (0, size - 65536):
+                f.seek(where)
+                for (v,) in struct.iter_unpack("<Q", f.read(65536)):
+                    h = (h + v) & 0xFFFFFFFFFFFFFFFF
+        return f"{h:016x}"
+    except OSError:
+        return ""
+
+
 def norm_lang(code: str) -> str:
     c = (code or "").strip().lower()
     return LANG.get(c, c[:2] if len(c) >= 2 else c)
@@ -107,9 +126,13 @@ async def search(q: Query) -> list[dict]:
             _results[sid] = {"provider": p, "found": f, "lang": lang, "url": f.url,
                              "season": q.season, "episode": q.episode,
                              "title": q.title, "year": q.year, "filename": q.filename}
+            score = _similarity(f.label, q.filename) if q.filename else 0.0
             items.append({
                 "id": sid, "provider": p.name, "lang": lang, "langName": NAMES.get(lang, lang),
-                "label": f.label, "score": _similarity(f.label, q.filename) if q.filename else 0.0,
+                "label": f.label, "score": score,
+                # "file": made for this exact file (fingerprint) or the very same release name -> in sync;
+                # "title": found by the title only, may need Subtitle sync
+                "match": "file" if (f.extra or {}).get("hash") or score >= 0.8 else "title",
             })
         _list_cache[key] = (time.time() + 3600, items)
 

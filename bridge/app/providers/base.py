@@ -17,6 +17,7 @@ class Query:
     year: int | None = None
     filename: str = ""         # name of the video file, e.g. "The.Matrix.1999.1080p.BluRay.x264.mkv"
     size: int = 0              # bytes
+    hash: str = ""             # OpenSubtitles fingerprint of the file (16 hex), when the bridge can read it
     languages: list[str] = field(default_factory=list)  # wanted languages, ISO 639-1 ("ro", "en")
 
 

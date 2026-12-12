@@ -150,3 +150,24 @@ async def test_stream_with_fallback_profile(monkeypatch):
     setup(monkeypatch, log=log)
     async with client() as c:
         assert (await c.get("/live/stream/c1", params={"profile": "h264-sd"})).status_code == 200
+
+
+async def test_kinds_groups_and_record(monkeypatch):
+    calls = []
+
+    def handler(req: httpx.Request):
+        calls.append((req.url.path, dict(req.url.params)))
+        if req.url.path == "/api/channeltag/list":
+            return httpx.Response(200, json={"entries": [{"key": "t1", "val": "Sport"}]})
+        return httpx.Response(200, json={"uuid": "d1"})
+    t = T.Tvheadend("http://tvh", transport=httpx.MockTransport(handler))
+    e = T.Tvheadend._event({"title": "Cup final", "start": 1, "stop": 2, "eventId": 77, "genre": [0x40],
+                            "dvrUuid": "d0", "dvrState": "recording"})
+    assert e["kind"] == "sport" and e["id"] == 77 and e["dvr"] == {"id": "d0", "state": "recording"}
+    assert "kind" not in T.Tvheadend._event({"title": "x", "genre": []})
+    assert await t.tags() == {"t1": "Sport"}
+    assert (await t.record(77))["uuid"] == "d1" and calls[-1][0] == "/api/dvr/entry/create_by_event"
+    await t.record(77, every=True)
+    assert calls[-1][0] == "/api/dvr/autorec/create_by_series" and calls[-1][1]["event_id"] == "77"
+    await t.cancel("d0")
+    assert calls[-1] == ("/api/dvr/entry/cancel", {"uuid": "d0"})

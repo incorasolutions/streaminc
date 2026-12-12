@@ -75,6 +75,10 @@ class Settings:
 
     # MDBList API key (free, mdblist.com → Preferences → API): Rotten Tomatoes, Metacritic, Letterboxd scores.
     mdblist_key: str = field(default_factory=lambda: _env("MDBLIST_API_KEY"))
+    # Subtitle translation (optional): a LibreTranslate server (your own, offline) or an online one with a key.
+    # When a title has no Romanian subtitles, the box can show English ones translated by it.
+    translate_url: str = field(default_factory=lambda: _env("TRANSLATE_URL").rstrip("/"))
+    translate_key: str = field(default_factory=lambda: _env("TRANSLATE_API_KEY"))
     # Watch & burn: Prowlarr2 (burning indexers) grabs with its own download client (the same qBittorrent)
     prowlarr2_url: str = field(default_factory=lambda: _env("PROWLARR2_URL").rstrip("/"))
     prowlarr2_key: str = field(default_factory=lambda: _env("PROWLARR2_API_KEY"))
@@ -131,6 +135,7 @@ class Settings:
     detect_sweep_hours: int = field(default_factory=lambda: int(_env("DETECT_SWEEP_HOURS", "12")))
     metadata_scan_time: str = field(default_factory=lambda: _env("METADATA_SCAN_TIME", "03:30"))
     artfill: str = field(default_factory=lambda: _env("ARTFILL", "on"))
+    music_mixes: str = field(default_factory=lambda: _env("MUSIC_MIXES", "on"))
     app_updates_auto: str = field(default_factory=lambda: _env("APP_UPDATES_AUTO", "on"))
     # The secure port: what the bridge listens on (inside its container) and what devices are told to use at home
     # (the host side of the docker-compose mapping, when it differs).
@@ -152,6 +157,12 @@ class Settings:
     box_screensaver: int = field(default_factory=lambda: int(_env("BOX_SCREENSAVER", "10")))
     box_sleep_tv: str = field(default_factory=lambda: _env("BOX_SLEEP_TV", "standby"))
     box_refresh: str = field(default_factory=lambda: _env("BOX_REFRESH", "match"))
+    box_tint: str = field(default_factory=lambda: _env("BOX_TINT", "on"))
+    box_motion: str = field(default_factory=lambda: _env("BOX_MOTION", "on"))
+    box_sounds: str = field(default_factory=lambda: _env("BOX_SOUNDS", "off"))
+    box_welcome: str = field(default_factory=lambda: _env("BOX_WELCOME", "on"))
+    # v2.0 look: the ideas switched off for every box (comma list of feature keys; empty = all on)
+    box_off: str = field(default_factory=lambda: _env("BOX_OFF", ""))
     # Transcoding for slow connections: the bitrate (kbit/s) the apps ask for at home / away; original = the file
     transcode_home: str = field(default_factory=lambda: _env("TRANSCODE_HOME", "original"))
     transcode_away: str = field(default_factory=lambda: _env("TRANSCODE_AWAY", "4000"))
@@ -200,6 +211,8 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "stream_wait_seconds": ("STREAM_WAIT_SECONDS", "int"),
     "auto_detect": ("AUTO_DETECT", "str"),
     "mdblist_key": ("MDBLIST_API_KEY", "secret"),
+    "translate_url": ("TRANSLATE_URL", "url"),
+    "translate_key": ("TRANSLATE_API_KEY", "secret"),
     "prowlarr2_url": ("PROWLARR2_URL", "url"),
     "prowlarr2_key": ("PROWLARR2_API_KEY", "secret"),
     "burn_category": ("BURN_CATEGORY", "str"),
@@ -231,6 +244,7 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "detect_sweep_hours": ("DETECT_SWEEP_HOURS", "num"),
     "metadata_scan_time": ("METADATA_SCAN_TIME", "time_or_off"),
     "artfill": ("ARTFILL", "onoff"),
+    "music_mixes": ("MUSIC_MIXES", "onoff"),
     "app_updates_auto": ("APP_UPDATES_AUTO", "onoff"),
     "secure_listen": ("TLS_PORT", "num"),
     "secure_port": ("SECURE_PORT", "num"),
@@ -248,6 +262,11 @@ EDITABLE: dict[str, tuple[str, str]] = {
     "box_screensaver": ("BOX_SCREENSAVER", "num"),
     "box_sleep_tv": ("BOX_SLEEP_TV", "choice"),
     "box_refresh": ("BOX_REFRESH", "choice"),
+    "box_tint": ("BOX_TINT", "choice"),
+    "box_motion": ("BOX_MOTION", "choice"),
+    "box_sounds": ("BOX_SOUNDS", "choice"),
+    "box_welcome": ("BOX_WELCOME", "choice"),
+    "box_off": ("BOX_OFF", "str"),
     "transcode_home": ("TRANSCODE_HOME", "choice"),
     "transcode_away": ("TRANSCODE_AWAY", "choice"),
     "home_rows": ("HOME_ROWS", "rows"),
@@ -317,6 +336,7 @@ CHOICES: dict[str, tuple[str, ...]] = {"pair_outside": ("invited", "everyone", "
                                       "box_protect": ("keep", "on", "off"), "box_protect_restart": ("next", "now"),
                                       "box_screen": ("keep", "auto", "720p", "1080p", "2160p"),
                                       "box_sleep_tv": ("standby", "keep"), "box_refresh": ("match", "off"),
+                                      "box_tint": ("on", "off"), "box_motion": ("on", "off"), "box_sounds": ("on", "off"), "box_welcome": ("on", "off"),
                                       "transcode_home": ("original", "8000", "4000", "2000", "1000"),
                                       "transcode_away": ("original", "8000", "4000", "2000", "1000")}
 

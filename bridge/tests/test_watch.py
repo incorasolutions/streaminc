@@ -28,3 +28,34 @@ async def test_newest_change_wins_per_account(monkeypatch, tmp_path):
         inv = (await c.post("/api/invites", headers=o, json={})).json()
         k = {"X-Api-Key": (await c.post("/api/join", json={"code": inv["code"]})).json()["key"]}
         assert (await c.get("/api/watch", headers=k)).json() == {"marks": {}, "progress": {}}
+
+
+async def test_rates_moments_layout_and_household(monkeypatch, tmp_path):
+    monkeypatch.setattr(main.cfg, "CONFIG_FILE", str(tmp_path / "settings.json"))
+    monkeypatch.setattr(main.settings, "api_key", "owner")
+    monkeypatch.setattr(main, "users_store", users_mod.Users(str(tmp_path / "users.json")))
+    o = {"X-Api-Key": "owner"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
+        sam = (await c.post("/api/profiles", headers=o, json={"name": "Sam", "color": 1})).json()
+        kid = (await c.post("/api/profiles", headers=o, json={"name": "Kids", "kids": True})).json()
+        sid = next(p["id"] for p in (sam.get("profiles") or [sam]) if p.get("name") == "Sam")
+        kidid = next(p["id"] for p in (kid.get("profiles") or [kid]) if p.get("name") == "Kids")
+        s = {**o, "X-Streaminc-Profile": sid}
+        d = (await c.put("/api/watch", headers=s, json={
+            "rates": {"movie:603": {"r": 2, "at": 10}, "movie:1": {"r": 7, "at": 10}},
+            "moments": {"movie:603": {"t": [65, 900.4, -3], "at": 10}},
+            "layout": {"hidden": ["trending"], "order": ["continue", "new_eps"], "at": 10},
+            "marks": {"movie:603": {"w": True, "at": 10}}})).json()
+        assert d["rates"]["movie:603"]["r"] == 2 and d["rates"]["movie:1"]["r"] is None
+        assert d["moments"]["movie:603"]["t"] == [65, 900]
+        assert d["layout"]["hidden"] == ["trending"]
+        # an older layout can't undo a newer one
+        d = (await c.put("/api/watch", headers=s, json={"layout": {"hidden": [], "at": 5}})).json()
+        assert d["layout"]["hidden"] == ["trending"]
+        # the main profile sees that Sam loved it; Sam doesn't see themself
+        h = (await c.get("/api/watch/household", headers=o, params={"key": "movie:603"})).json()["people"]
+        assert [(x["name"], x["watched"], x["rate"]) for x in h] == [("Sam", True, 2)]
+        assert (await c.get("/api/watch/household", headers=s, params={"key": "movie:603"})).json()["people"] == []
+        # Kids see nobody's viewing
+        k = {**o, "X-Streaminc-Profile": kidid}
+        assert (await c.get("/api/watch/household", headers=k, params={"key": "movie:603"})).json()["people"] == []

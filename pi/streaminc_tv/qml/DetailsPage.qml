@@ -47,6 +47,47 @@ FocusScope {
     Component.onCompleted: load()
     StackView.onActivated: { app.refreshWatch(); if (d && kind === "movie") app.get("/api/movie/" + tmdbId, function (m) { d = m; status = m.status }, function () {}) }
 
+    // ---------------------------------------------------------------- v2.0: who at home, versions, your rating, More
+    readonly property string watchKey: kind === "movie" ? "movie:" + tmdbId : "series:" + tvdbId
+    property var household: []
+    property var versions: null
+    property string collLine: ""
+    onDChanged: {
+        if (!d) return
+        if (app.on("dwho") && (kind === "movie" || tvdbId)) app.get("/api/watch/household?key=" + encodeURIComponent(watchKey), function (r) { page.household = r.people || [] }, function () {})
+    }
+    function whoLine() {
+        return household.map(function (p) {
+            return p.name + (p.watched ? " has seen it" : " is " + (p.progress >= 0.4 && p.progress <= 0.6 ? "half-way" : Theme.pct(p.progress) + " in"))
+                 + (p.rate === 2 ? " · ♥♥ loved it" : p.rate === 1 ? " · 👍 liked it" : p.rate === 0 ? " · 👎 not for them" : "")
+        }).join("   ·   ")
+    }
+    function versionLine() {
+        var v = versions && versions.versions && versions.versions[0]; if (!v) return ""
+        return [v.edition, v.resolution || v.quality, v.hdr, v.audio, v.size ? (v.size / 1e9).toFixed(1) + " GB" : "",
+                (v.languages || []).slice(0, 3).join(", ")].filter(function (x) { return x }).join("  ·  ")
+    }
+    // your own rating: 👍 I like it, ♥♥ love it, 👎 not for me (kept per profile; Because you watched follows it)
+    readonly property var myRate: { var r = (app.watchDoc.rates || {})[watchKey]; return r ? r.r : null }
+    function rate() {
+        var next = myRate === null || myRate === undefined ? 1 : myRate === 1 ? 2 : myRate === 2 ? 0 : null
+        var body = { rates: {} }; body.rates[watchKey] = { r: next, at: Date.now() }
+        app.send("PUT", "/api/watch", body, function (d) { if (d) app.watchDoc = d }, function (m) { app.toast(m) })
+        app.toast(next === 1 ? "👍 You like it" : next === 2 ? "♥♥ You love it" : next === 0 ? "👎 Not for you: it won't lead your suggestions" : "Rating cleared")
+    }
+    // "where you left off": the last episode you watched, in a sentence (you've seen it: no spoilers)
+    function leftOff() {
+        if (kind !== "series" || !d || !d.seasons) return ""
+        var best = null, p = app.watchDoc.progress || {}, m = app.watchDoc.marks || {}
+        d.seasons.forEach(function (s) { (s.episodes || []).forEach(function (e) {
+            var k = "episode:" + e.id, at = Math.max((p[k] && p[k].p && p[k].p.updatedAt) || 0, (m[k] && m[k].w && m[k].at) || 0)
+            if (at && (!best || at > best.at)) best = { at: at, e: e } }) })
+        if (!best) return ""
+        var e = best.e
+        return "Where you left off: S" + e.seasonNumber + "E" + e.episodeNumber + (e.title ? " · " + e.title : "") + (e.overview ? ". " + e.overview : "")
+    }
+    readonly property bool owner: !!(app.health.user && app.health.user.owner) && !(api && api.profileKids)
+
     // ---------------------------------------------------------------- rows below Cast & crew (as in the TV app)
     property var rows: []            // [{title, items, wide, trailers}]
     property var reviewList: []
@@ -62,14 +103,14 @@ FocusScope {
     function facts() {
         var m = meta || {}, d0 = d || {}
         return [["Released", m.releaseDate || ""], ["Studio", (m.studios || []).join(", ") || d0.studio || ""], ["Network", d0.network || ""],
-                ["Collection", m.collection || ""], ["Status", m.status || ""], ["Next episode", m.nextEpisode || ""],
+                ["Collection", page.collLine || m.collection || ""], ["Status", m.status || ""], ["Next episode", m.nextEpisode || ""],
                 ["Ratings", (m.ratings || []).map(function (r) { return r.label + " " + r.display }).join("   ")],
                 ["IMDb", m.imdbId || d0.imdbId || ""]].filter(function (f) { return f[1] !== "" })
     }
     function focusTop() {
         scroller.contentY = 0
-        if (buttons.items().length) buttons.focusFirst()
-        else if (seasonsRow.visible) seasonsRow.forceActiveFocus()
+        if (seasonsRow.visible && kind === "series") seasonsRow.forceActiveFocus()     // a series: its seasons first (↑ Rate / More)
+        else if (buttons.items().length) buttons.focusFirst()
         else if (episodes.visible) episodes.forceActiveFocus()
         else if (cast.visible) cast.forceActiveFocus()
     }
@@ -103,6 +144,11 @@ FocusScope {
         rowsFor = kind + id; rows = []; reviewList = []
         var tr = (m.trailers || []).map(function (t) { return { key: t.key, title: t.name || "Trailer", sub: (t.type || "Video") + " · YouTube", fanart: t.thumb || ("https://img.youtube.com/vi/" + t.key + "/hqdefault.jpg"), tmdbId: -1 } })
         if (tr.length) setRow(0, "Trailers & extras  ·  YouTube", tr, { wide: true, trailers: true })
+        if (app.on("dver") && kind === "movie") app.get("/api/movie/" + id + "/versions", function (r) {
+            page.versions = r
+            var ex = (r.extras || []).map(function (e) { return { extra: e.n, title: e.title, sub: e.kind + " · on your server", fanart: page.d ? page.d.fanart : "", tmdbId: -3 - e.n } })
+            if (ex.length) setRow(0.2, "Extras on your server", ex, { wide: true, trailers: true })
+        }, function () {})
         app.get("/api/similar/" + tmdbKind + "/" + id, function (r) { setRow(1, "More like this", r.items) }, function () {})
         // the rest of its collection, led by the collection itself (OK = its page: Get the missing ones)
         if (kind === "movie" && m.collectionId) app.get("/api/collection/" + m.collectionId, function (c) {
@@ -110,6 +156,8 @@ FocusScope {
                          caption: c.caption, badge: c.missing.length ? c.missing.length + " missing" : "✓ complete" }
             var films = (c.items || []).filter(function (x) { return x.tmdbId !== id })
             if (films.length) setRow(0.5, c.title, [head].concat(films))
+            var have = (c.items || []).filter(function (x) { return x.hasFile }).length
+            if (app.on("dcoll")) page.collLine = c.title + " · you have " + have + " of " + (c.items || []).length
         }, function () {})
         // the director's / creator's and the main actors' other work, merged so every name shows early
         var crewLead = (m.crew || []).filter(function (c) { return c.role === "Director" || c.role === "Creator" })[0]
@@ -201,6 +249,7 @@ FocusScope {
         anchors.fill: parent; fillMode: Image.PreserveAspectCrop; asynchronous: true; opacity: 0.4
         source: page.d && page.d.fanart ? api.asset(page.d.fanart) : ""; sourceSize.width: 1280
     }
+    Rectangle { anchors.fill: parent; visible: app.look.tint !== false; color: Theme.accentDeep; opacity: 0.07 }   // the calm tint (Control → Look)
     Rectangle { anchors.fill: parent; gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#F8060C1C" } GradientStop { position: 0.7; color: "#B0060C1C" } GradientStop { position: 1; color: "#40060C1C" } } }
 
     Text { visible: page.error !== ""; anchors.centerIn: parent; text: page.error; color: Theme.softRed; font.pixelSize: 30 }
@@ -224,8 +273,14 @@ FocusScope {
             Text {
                 color: Theme.gold; font.pixelSize: 28
                 text: !page.d ? "" : [page.d.year || "", page.d.runtime ? page.d.runtime + " min" : "", page.d.certification || "", page.d.network || "",
-                       (page.d.genres || []).slice(0, 3).join(" · "), page.d.rating ? "★ " + Number(page.d.rating).toFixed(1) : ""].filter(function (x) { return x !== "" }).join("   ")
+                       (page.d.genres || []).slice(0, 3).join(" · "), page.d.rating ? "★ " + Number(page.d.rating).toFixed(1) : "",
+                       app.on("dends") && page.kind === "movie" && page.d.runtime && page.status && page.status.playable
+                           ? app.ends(page.d.runtime * 60 - (buttons.prog ? buttons.prog.positionMs / 1000 : 0)) : "",
+                       page.myRate === 2 ? "♥♥" : page.myRate === 1 ? "👍" : page.myRate === 0 ? "👎" : ""].filter(function (x) { return x !== "" }).join("   ")
             }
+            Text { objectName: "detailsWho"; visible: text !== ""; text: page.whoLine(); color: Theme.accent; font.pixelSize: 24; width: 1200; elide: Text.ElideRight }
+            Text { visible: text !== "" && app.on("dprev"); text: page.leftOff(); color: Theme.textBody; font.pixelSize: 24; width: 1200; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
+            Text { visible: text !== ""; text: page.versionLine(); color: Theme.muted; font.pixelSize: 24; width: 1200; elide: Text.ElideRight }
             RatingsRow { meta: page.meta }
             Text { visible: !!(page.meta && page.meta.tagline); text: page.meta ? page.meta.tagline : ""; color: Theme.muted; font.pixelSize: 28; font.italic: true }
             Text { text: page.d ? (page.d.overview || (page.meta ? page.meta.overview : "")) : ""; color: Theme.textBody; font.pixelSize: 28; wrapMode: Text.Wrap; width: 1200; maximumLineCount: 5; elide: Text.ElideRight }
@@ -252,7 +307,7 @@ FocusScope {
                 Btn { text: "Play from start"; visible: page.kind === "movie" && !!buttons.prog && page.status && page.status.playable === true; onClicked: page.startMovie(true) }
                 Btn { text: "Subtitles"; visible: page.kind === "movie" && page.status && page.status.playable === true; onClicked: app.push("SubtitlesPage.qml", { target: page.target() }) }
                 Btn {
-                    text: "⬇  Download & play"; primary: true
+                    text: app.on("dget") ? "↓  Get it & play" : "⬇  Download & play"; primary: true
                     visible: page.kind === "movie" && app.canDownload && page.status && !page.status.playable && page.status.state === "none" && page.waiting === null
                     onClicked: page.downloadAndPlay(page.target())
                 }
@@ -272,6 +327,17 @@ FocusScope {
                     onClicked: app.push("ReleasesPage.qml", { kind: "movie", itemId: page.tmdbId, title: page.d ? page.d.title : "", subtitle: page.d && page.d.year ? String(page.d.year) : "" })
                 }
                 Btn { text: "Stop waiting"; visible: page.waiting !== null; onClicked: page.waiting = null }
+                Btn {
+                    objectName: "rateBtn"
+                    text: page.myRate === 2 ? "♥♥" : page.myRate === 1 ? "👍" : page.myRate === 0 ? "👎" : "👍 Rate"
+                    visible: app.on("rate") && page.d !== null && (page.kind === "movie" || page.tvdbId > 0)
+                    onClicked: page.rate()
+                }
+                Btn {
+                    text: "⋯ More"
+                    visible: app.on("pdel") && page.owner && page.d !== null && ((page.kind === "movie" && !!page.d.inLibrary) || (page.kind === "series" && !!page.d.inLibrary))
+                    onClicked: more.open()
+                }
                 Btn {
                     text: "Add to the server"; primary: true
                     visible: page.kind === "series" && page.d && !page.d.inLibrary && app.canDownload && page.tvdbId > 0
@@ -299,7 +365,7 @@ FocusScope {
                 }
                 onCurrentIndexChanged: if (activeFocus && model[currentIndex]) page.season = model[currentIndex].seasonNumber
                 onActiveFocusChanged: if (activeFocus) { if (buttons.items().length) scroller.show(seasonsRow); else scroller.contentY = 0; for (var i = 0; i < model.length; i++) if (model[i].seasonNumber === page.season) currentIndex = i }
-                Keys.onUpPressed: page.focusTop()
+                Keys.onUpPressed: { if (buttons.items().length) buttons.focusFirst(); else scroller.contentY = 0 }
                 Keys.onDownPressed: page.stepRows(-2, 1)
                 Keys.onPressed: (e) => { if (Theme.isOk(e.key) && currentIndex >= 0) { app.push("EpisodesPage.qml", { host: page, focusId: page.openAtEpisode }); e.accepted = true } }
             }
@@ -386,7 +452,8 @@ FocusScope {
                     title: modelData.title; items: modelData.items; wide: !!modelData.wide
                     captionOf: modelData.trailers ? function (it) { return it.sub } : function (it) { return [it.year || "", it.role || ""].filter(function (x) { return x !== "" }).join(" · ") }
                     onActivated: (item) => {
-                        if (modelData.trailers) app.push("TrailerPage.qml", { youtubeKey: item.key, title: item.title })
+                        if (item.extra !== undefined) player.playTrailer(api.relay("/stream/extra/" + page.tmdbId + "/" + item.extra), item.title, api.setting("hwdec") === "on" ? "auto-safe" : "no")
+                        else if (modelData.trailers) app.push("TrailerPage.qml", { youtubeKey: item.key, title: item.title })
                         else app.openItem(item)
                     }
                     Keys.onUpPressed: page.stepRows(index, -1)
@@ -444,5 +511,33 @@ FocusScope {
         source: page.d && page.d.poster ? api.asset(page.d.poster) : ""; sourceSize.width: 400
         opacity: scroller.contentY < 100 ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 200 } }
+    }
+
+    // ⋯ More (owner only): Delete from the server. It goes to Radarr's / Sonarr's Recycle bin, so it can come back.
+    FocusScope {
+        id: more
+        objectName: "detailsMore"
+        visible: false; z: 20
+        anchors.centerIn: parent; width: 900; height: mcol.height + 80
+        property bool sure: false
+        function open() { sure = false; visible = true; mFirst.forceActiveFocus() }
+        function close() { visible = false; page.focusTop() }
+        Rectangle { anchors.fill: parent; radius: 24; color: Theme.navy800; border.color: Theme.navy600 }
+        Column {
+            id: mcol; anchors.centerIn: parent; spacing: 18; width: 780
+            Text { text: page.d ? page.d.title || "" : ""; color: Theme.textHi; font.pixelSize: 32; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+            Text { width: parent.width; wrapMode: Text.Wrap; color: more.sure ? Theme.softRed : Theme.textBody; font.pixelSize: 24
+                   text: more.sure ? "Sure? The files go to the Recycle bin of " + (page.kind === "movie" ? "Radarr" : "Sonarr") + " (you can bring them back from there) and the title leaves the library."
+                                   : "Owner only. Only works when the Recycle bin is turned on in " + (page.kind === "movie" ? "Radarr" : "Sonarr") + "." }
+            Btn { id: mFirst; width: parent.width; text: more.sure ? "Yes, delete it" : "🗑  Delete from the server"; KeyNavigation.down: mBack
+                  onClicked: {
+                      if (!more.sure) { more.sure = true; return }
+                      var path = page.kind === "movie" ? "/api/movie/" + page.tmdbId + "/delete" : "/api/series/" + page.tvdbId + "/delete"
+                      app.send("POST", path, { confirm: true }, function () { more.close(); app.toast("Deleted: " + (page.d ? page.d.title : "") + " (in the Recycle bin)"); app.back() },
+                               function (m) { more.close(); app.toast(m) })
+                  } }
+            Btn { id: mBack; width: parent.width; text: "Cancel"; KeyNavigation.up: mFirst; onClicked: more.close() }
+        }
+        Keys.onPressed: (e) => { if (Theme.isBack(e.key)) { more.close(); e.accepted = true } }
     }
 }

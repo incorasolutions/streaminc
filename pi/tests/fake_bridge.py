@@ -27,12 +27,12 @@ def png(w: int, h: int, rgb) -> bytes:
 def movie(i, title, year, has=True, added=0):
     return {"type": "movie", "tmdbId": 600 + i, "title": title, "year": year, "overview": f"{title}: a test overview that is long enough to wrap onto a second line on the TV.",
             "poster": f"/img/{i}.png", "fanart": f"/img/{i}.png", "genres": ["Action", "Sci-Fi"], "rating": 7.5 + i / 10,
-            "inLibrary": has, "hasFile": has, "addedAt": added}
+            "inLibrary": has, "hasFile": has, "addedAt": added, "runtime": 100 + i}
 
 
 MOVIES = [movie(3, "The Matrix", 1999, True, 1700000003), movie(4, "Wanted", 2008, True, 1700000009), movie(5, "Heat", 1995, True, 1700000001)]
 SERIES = [{"type": "series", "tvdbId": 81189, "tmdbId": 1396, "title": "Breaking Bad", "year": 2008, "overview": "A teacher.", "poster": "/img/1.png",
-           "fanart": "/img/1.png", "inLibrary": True, "hasFile": True, "addedAt": 1700000005}]
+           "fanart": "/img/1.png", "inLibrary": True, "hasFile": True, "addedAt": 1700000005, "badge": "NEW"}]
 
 
 @app.get("/img/{n}.png")
@@ -45,7 +45,27 @@ def health(request: Request):
     pid = request.headers.get("X-Streaminc-Profile", "")
     kids = pid == "kid"
     return {"bridge": "test", "features": {"liveTv": True, "music": True, "musicRequests": not kids, "requests": not kids, "burn": not kids, "audioLanguage": "ru"},
-            "profile": {"id": pid or "main", "name": "Ana" if kids else "Main", "kids": kids}, "secure": {"running": False}}
+            "profile": {"id": pid or "main", "name": "Ana" if kids else "Main", "kids": kids}, "secure": {"running": False},
+            "user": {"owner": True, "name": "", "kind": "standard", "canRequest": True}}
+
+
+@app.get("/api/watch/household")
+def household(key: str):
+    return {"people": [{"name": "Sam", "color": 1, "kids": False, "watched": True, "progress": 1.0, "rate": 2}]}
+
+
+@app.get("/api/movie/{tmdb}/versions")
+def versions(tmdb: int):
+    return {"versions": [{"quality": "Bluray-2160p", "size": 52_000_000_000, "resolution": "3840x2160", "video": "x265", "hdr": "HDR10",
+                          "audio": "TrueHD Atmos 7.1", "edition": "", "languages": ["English"]}],
+            "extras": [{"n": 0, "title": "Making of", "kind": "Behind the scenes", "size": 300_000_000}]}
+
+
+@app.post("/api/{kind}/{item}/delete")
+async def delete_title(kind: str, item: int, request: Request):
+    body = await request.json()
+    STATE["deleted"] = [kind, item, body.get("confirm")]
+    return {"ok": True}
 
 
 @app.get("/api/profiles")
@@ -230,9 +250,23 @@ def watch_get():
 @app.put("/api/watch")
 async def watch_put(request: Request):
     doc = await request.json()
-    for part in ("marks", "progress"):
-        STATE["watch"][part].update(doc.get(part) or {})
+    for part in ("marks", "progress", "rates", "moments"):
+        if doc.get(part):
+            STATE["watch"].setdefault(part, {}).update(doc[part])
+    if isinstance(doc.get("layout"), dict):
+        STATE["watch"]["layout"] = doc["layout"]
     return STATE["watch"]
+
+
+@app.get("/api/requests")
+def requests_list():
+    return {"requests": [{**movie(9, "Arrival", 2016, False), "state": "downloading", "status": "Downloading 40%", "progress": 0.4}]}
+
+
+@app.get("/api/activity")
+def activity():
+    return {"downloading": [{"kind": "movie", "title": "Arrival", "progress": 0.4, "status": "downloading", "timeLeft": "00:12:00", "tmdbId": 329865}],
+            "seeding": [{"name": "Dune.2021.2160p", "size": 52_000_000_000, "ratio": 1.4, "uploadSpeed": 120000, "state": "uploading"}]}
 
 
 @app.get("/api/subtitles/file/{sid}")
@@ -265,8 +299,16 @@ def sub_search(kind: str, item: int, langs: str = ""):
 
 @app.get("/api/live/channels")
 def live():
-    return {"enabled": True, "channels": [{"id": "c1", "number": 1, "name": "TVR 1", "now": {"title": "News", "start": 1700000000, "stop": 1700003600}},
-                                          {"id": "c2", "number": 2, "name": "Pro TV", "now": {"title": "Film", "start": 1700000000, "stop": 1700007200}}]}
+    return {"enabled": True, "channels": [{"id": "c1", "number": 1, "name": "TVR 1", "groups": ["News"], "now": {"id": 11, "title": "News", "kind": "news", "start": 1700000000, "stop": 1700003600}},
+                                          {"id": "c2", "number": 2, "name": "Pro TV", "groups": ["Films"], "now": {"id": 21, "title": "Film", "kind": "film", "start": 1700000000, "stop": 1700007200, "series": True},
+                                           "next": {"id": 22, "title": "Late film", "kind": "film", "start": 1700007200, "stop": 1700014400}}]}
+
+
+@app.post("/api/live/record")
+async def live_record(request: Request):
+    body = await request.json()
+    STATE.setdefault("recordings", []).append(body)
+    return {"ok": True}
 
 
 @app.get("/api/person/{pid}")
@@ -311,7 +353,9 @@ ALBUM = {"id": "a1", "name": "Album One", "artist": "Band", "artistId": "ar1", "
 @app.get("/api/music/home")
 def music_home():
     return {"enabled": True, "newest": [ALBUM], "frequent": [], "recent": [], "random": [ALBUM],
-            "playlists": [{"id": "p1", "name": "Road trip", "songCount": 2, "cover": None}]}
+            "playlists": [{"id": "p1", "name": "Road trip", "songCount": 2, "cover": None}],
+            "mixes": [{"id": "streaminc-mix-daily-1", "name": "Daily Mix 1", "subtitle": "The Beatles and more", "cover": None},
+                      {"id": "streaminc-mix-discover", "name": "Discover Weekly", "subtitle": "Yours, not played yet · Mondays", "cover": None}]}
 
 
 @app.get("/api/music/album/{aid}")

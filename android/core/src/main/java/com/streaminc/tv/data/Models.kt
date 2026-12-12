@@ -504,7 +504,8 @@ data class MusicArtist(val id: String, val name: String = "", val albumCount: In
                        val albums: List<MusicAlbum> = emptyList())
 
 @Serializable
-data class MusicPlaylist(val id: String, val name: String = "", val songCount: Int? = null, val cover: String? = null)
+data class MusicPlaylist(val id: String, val name: String = "", val songCount: Int? = null, val cover: String? = null,
+                         val subtitle: String = "")
 
 @Serializable
 data class MusicHome(
@@ -514,6 +515,8 @@ data class MusicHome(
     val recent: List<MusicAlbum> = emptyList(),
     val random: List<MusicAlbum> = emptyList(),
     val playlists: List<MusicPlaylist> = emptyList(),
+    /** Made for you, built by the bridge from the library: Daily Mix, Discover Weekly, Release Radar, On Repeat. */
+    val mixes: List<MusicPlaylist> = emptyList(),
 )
 
 /** An album or a playlist with its songs. */

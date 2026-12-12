@@ -81,20 +81,63 @@ class Tvheadend:
                 "number": num if isinstance(num, (int, float)) and num > 0 else None,
                 "name": c.get("name") or "",
                 "icon": c.get("icon_public_url") or None,
+                "tags": [t for t in (c.get("tags") or []) if isinstance(t, str)],
             })
         out.sort(key=lambda c: (c["number"] is None, c["number"] or 0, c["name"].lower()))
         self._channels = (time.time(), out)
         return out
 
-    @staticmethod
-    def _event(e: dict) -> dict:
-        return {
+    async def tags(self) -> dict[str, str]:
+        """Channel groups set in Tvheadend (channel tags): {uuid: name}. Used for the box's channel groups."""
+        try:
+            data = await self._json("/api/channeltag/list")
+        except TvhError:
+            return {}
+        return {e["key"]: e["val"] for e in data.get("entries", []) if e.get("key") and e.get("val")}
+
+    # ETSI EN 300 468 content nibbles (what Tvheadend puts in "genre") -> the box's kinds and colours.
+    KINDS = {0x1: "film", 0x2: "news", 0x3: "show", 0x4: "sport", 0x5: "kids", 0x6: "music", 0x7: "arts", 0x8: "news",
+             0x9: "docs", 0xA: "show"}
+
+    @classmethod
+    def _kind(cls, genre) -> str | None:
+        for g in genre or []:
+            if isinstance(g, int) and g > 0:
+                return cls.KINDS.get(g >> 4)
+        return None
+
+    @classmethod
+    def _event(cls, e: dict) -> dict:
+        out = {
             "title": e.get("title") or "",
             "subtitle": e.get("subtitle") or "",
             "description": e.get("description") or e.get("summary") or "",
             "start": int(e.get("start") or 0),
             "stop": int(e.get("stop") or 0),
         }
+        if e.get("eventId"):
+            out["id"] = e["eventId"]
+        kind = cls._kind(e.get("genre"))
+        if kind:
+            out["kind"] = kind
+        if e.get("dvrUuid"):
+            out["dvr"] = {"id": e["dvrUuid"], "state": e.get("dvrState") or "scheduled"}
+        if e.get("serieslinkUri") or e.get("serieslinkId"):
+            out["series"] = True
+        return out
+
+    # ----------------------------------------------------------------- recordings (Tvheadend's DVR)
+    async def record(self, event_id: int, every: bool = False) -> dict:
+        """Record one programme, or every time it's on (Tvheadend autorec from the programme's series link / title).
+        Recordings are made and kept by Tvheadend in its own recording folder; nothing is ever deleted from here."""
+        path = "/api/dvr/autorec/create_by_series" if every else "/api/dvr/entry/create_by_event"
+        r = await self._json(path, event_id=int(event_id), config_uuid="")
+        return {"ok": True, "uuid": (r or {}).get("uuid")}
+
+    async def cancel(self, dvr_uuid: str) -> dict:
+        """Stop a scheduled recording (Tvheadend "cancel": a finished recording and its file are kept)."""
+        await self._json("/api/dvr/entry/cancel", uuid=dvr_uuid)
+        return {"ok": True}
 
     async def now_next(self) -> dict[str, dict]:
         """{channel id: {"now": event|None, "next": event|None}} for all channels (two API calls)."""

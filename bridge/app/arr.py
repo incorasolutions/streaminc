@@ -45,6 +45,10 @@ class ArrClient:
     async def put(self, path: str, body: Any) -> Any:
         return await self._req("PUT", path, json=body)
 
+    async def delete(self, path: str, **params) -> Any:
+        """Only used by the owner's "Delete from your server" (v2.0), and only while the recycle bin is on."""
+        return await self._req("DELETE", path, params={k: v for k, v in params.items() if v is not None})
+
     async def system_status(self) -> dict:
         return await self.get("/system/status")
 

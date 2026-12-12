@@ -39,12 +39,36 @@ FocusScope {
             recent.sort(function (a, b) { return (b.addedAt || 0) - (a.addedAt || 0) })
         }
         if (recent.length) out.push({ title: "Recently added on your server", items: recent.slice(0, 24) })
+        // v2.0: new episodes of the series this profile is watching (Just arrived / your series with a NEW badge)
+        var mine = {}
+        prog.forEach(function (w) { if (w.target.parentTvdbId) mine[w.target.parentTvdbId] = true })
+        if (app.on("hupnew") && Object.keys(mine).length) {
+            var seen = {}, fresh = []
+            ;((disc && disc.rows) || []).concat([{ items: (lib && lib.series) || [] }]).forEach(function (r) {
+                (r.items || []).forEach(function (i) { var id = i.tvdbId || (i.type === "series" ? i.id : 0)
+                    if (id && mine[id] && i.badge && !seen[id]) { seen[id] = true; fresh.push(i) } }) })
+            if (fresh.length) out.push({ title: "New episodes for you", key: "upnew", items: fresh })
+        }
+        if (app.on("hbecause") && because && because.items.length) out.push({ title: "Because you watched " + because.title, key: "because", items: because.items })
+        if (app.on("htonight") && lib) {      // films on your server that fit tonight: when each one would end
+            var now = (lib.movies || []).filter(function (m) { return m.hasFile && m.runtime > 0 && !app.watched("movie", m.tmdbId) })
+            if (now.length) out.push({ title: "Start now, see when it ends", key: "tonight", ends: true, items: now.slice(0, 20) })
+        }
         rest.forEach(function (r) { out.push(discRow(r)) })
         if (lib) {
             if ((lib.movies || []).length) out.push({ title: "Your movies", items: lib.movies.slice().sort(function (a, b) { return (a.title || "").localeCompare(b.title || "") }) })
             if ((lib.series || []).length) out.push({ title: "Your series", items: lib.series.slice().sort(function (a, b) { return (a.title || "").localeCompare(b.title || "") }) })
         }
         if (disc && disc.hero && disc.hero.length && !heroes.length) heroes = disc.hero.filter(function (h) { return h && h.fanart }).slice(0, 8)
+        out.forEach(function (r) { if (!r.key) r.key = r.kind || r.title })
+        var lay = app.watchDoc.layout || {}
+        if (app.on("hedit")) {
+            out = out.filter(function (r) { return (lay.hidden || []).indexOf(r.key) < 0 })
+            var order = lay.order || []
+            out = out.map(function (r, n) { return { r: r, n: n } }).sort(function (a, b) {
+                var x = order.indexOf(a.r.key), y = order.indexOf(b.r.key)
+                return (x < 0 ? 1000 + a.n : x) - (y < 0 ? 1000 + b.n : y) }).map(function (o) { return o.r })
+        }
         var keep = list.currentIndex
         rows = out
         if (keep >= 0 && keep < out.length) list.currentIndex = keep
@@ -59,9 +83,62 @@ FocusScope {
         if (fresh.length === 1) app.toast("✨ " + fresh[0].title + (fresh[0].type === "series" ? " " + fresh[0].caption.split(" · ")[0] : "") + " is ready to watch")
         else if (fresh.length > 1) app.toast("✨ " + fresh.length + " new titles are ready: see Just arrived")
     }
+    // "Because you watched X": the last film or series you finished (or loved), and titles like it
+    property var because: null
+    function loadBecause() {
+        if (!app.on("hbecause")) return
+        var marks = app.watchDoc.marks || {}, rates = app.watchDoc.rates || {}, best = null
+        var films = {}
+        ;((lib && lib.movies) || []).forEach(function (m) { films[m.tmdbId] = m })
+        for (var k in marks) {      // the newest film you finished (a ♥♥ "love it" wins; "not for me" never counts)
+            var m = marks[k], id = k.indexOf("movie:") === 0 ? k.slice(6) : ""
+            if (!m || !m.w || !films[id] || (rates[k] && rates[k].r === 0)) continue
+            var score = (m.at || 0) + (rates[k] && rates[k].r === 2 ? 1e13 : 0)
+            if (!best || score > best.score) best = { score: score, t: { kind: "movie", tmdbId: films[id].tmdbId, title: films[id].title } }
+        }
+        if (!best || (because && because.key === best.t.tmdbId)) return
+        var t = best.t
+        app.get("/api/similar/" + (t.kind === "movie" ? "movie" : "tv") + "/" + t.tmdbId, function (d) {
+            page.because = { key: t.tmdbId, title: t.title, items: ((d && d.items) || []).slice(0, 20) }; page.build() }, function () {})
+    }
+    function greeting() {      // Control → Welcome
+        if (app.look.welcome === false || !api.profileName) return ""
+        var h = new Date().getHours()
+        return (h < 5 ? "Good night, " : h < 12 ? "Good morning, " : h < 18 ? "Good afternoon, " : "Good evening, ") + api.profileName
+    }
+    // the calm news line beside the greeting: downloads, new episodes for you
+    property string news: ""
+    function loadNews() {
+        if (!app.on("hstatus")) { news = ""; return }
+        var bits = []
+        var nf = rows.filter(function (r) { return r.key === "upnew" })[0]
+        if (nf) bits.push(nf.items.length + (nf.items.length === 1 ? " series has" : " series have") + " new episodes")
+        if (!app.canDownload) { news = bits.join(" · "); return }
+        app.get("/api/activity", function (a) {
+            var n = ((a && a.downloading) || []).length
+            if (n) bits.unshift("↓ " + n + " downloading")
+            page.news = bits.join(" · ")
+        }, function () { page.news = bits.join(" · ") })
+    }
+    // Edit Home (Menu on a row): hide it, move it; kept per profile on the bridge (every box sees the same Home)
+    function saveLayout(hidden, order) {
+        var lay = { hidden: hidden, order: order, at: Date.now() }
+        app.watchDoc.layout = lay
+        app.send("PUT", "/api/watch", { layout: lay }, function (d) { if (d) app.watchDoc = d; page.build() }, function (m) { app.toast(m) })
+        build()
+    }
+    function editRow(action) {
+        var r = rows[list.currentIndex]; if (!r) return
+        var lay = app.watchDoc.layout || {}, hidden = (lay.hidden || []).slice(), keys = rows.map(function (x) { return x.key }), i = list.currentIndex
+        if (action === "hide") { hidden.push(r.key); app.toast("Hidden: " + r.title + ". Menu → Show all rows brings it back") }
+        else if (action === "up" && i > 0) { keys.splice(i - 1, 0, keys.splice(i, 1)[0]); list.currentIndex = i - 1 }
+        else if (action === "down" && i < keys.length - 1) { keys.splice(i + 1, 0, keys.splice(i, 1)[0]); list.currentIndex = i + 1 }
+        else if (action === "all") { hidden = []; keys = [] }
+        saveLayout(hidden, keys)
+    }
     function load() {
         var pending = 3
-        function one() { if (--pending === 0) loading = false; build() }
+        function one() { if (--pending === 0) { loading = false; loadBecause() } build(); if (pending === 0) loadNews() }
         app.refreshWatch(one)
         app.get("/api/library", function (d) { lib = d; one() }, function (m) { app.toast(m); one() })
         app.get("/api/discover", function (d) { disc = d; announce(d); one() }, function () { one() })
@@ -197,8 +274,42 @@ FocusScope {
             wide: !!modelData.wide
             focus: ListView.isCurrentItem
             progressOf: modelData.kind === "continue" ? function (it) { return it.progress } : null
+            captionOf: modelData.ends ? function (it) { return Theme.time(it.runtime * 60).replace(/:00$/, "") + " · " + app.ends(it.runtime * 60) } : null
             onActivated: (item) => page.activate(modelData, item)
         }
+        Keys.onPressed: (e) => { if (Theme.isMenu(e.key) && app.on("hedit") && currentIndex >= 0) { editor.open(); e.accepted = true } }
         Keys.onUpPressed: (e) => { if (currentIndex <= 0) { if (page.heroes.length) banner.forceActiveFocus(); else top.focusIt() } else currentIndex-- }
+    }
+
+    Text {     // the news line, quietly beside the top bar
+        objectName: "homeNews"
+        visible: text !== ""
+        anchors { right: parent.right; rightMargin: Theme.edge; top: parent.top; topMargin: 122 }
+        text: [page.greeting(), page.news].filter(function (x) { return x }).join("   ·   "); color: Theme.muted; font.pixelSize: 24
+    }
+    Text {
+        visible: page.inRows && app.on("hedit")
+        anchors { right: parent.right; rightMargin: Theme.edge; top: list.top; topMargin: 4 }
+        text: "☰ Menu  Edit Home"; color: Theme.muted; font.pixelSize: 22; z: 2
+    }
+    // Edit Home: a small panel over the row you're on
+    FocusScope {
+        id: editor
+        objectName: "homeEditor"
+        visible: false; z: 20
+        anchors.centerIn: parent; width: 760; height: col.height + 80
+        function open() { visible = true; first.forceActiveFocus() }
+        function close() { visible = false; list.forceActiveFocus() }
+        function act(a) { close(); page.editRow(a) }
+        Rectangle { anchors.fill: parent; radius: 24; color: Theme.navy800; border.color: Theme.navy600 }
+        Column {
+            id: col; anchors.centerIn: parent; spacing: 16; width: 640
+            Text { text: "Edit Home · " + (page.rows[list.currentIndex] ? page.rows[list.currentIndex].title : ""); color: Theme.textHi; font.pixelSize: 30; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+            Btn { id: first; width: parent.width; text: "Move this row up"; KeyNavigation.down: b2; onClicked: editor.act("up") }
+            Btn { id: b2; width: parent.width; text: "Move this row down"; KeyNavigation.up: first; KeyNavigation.down: b3; onClicked: editor.act("down") }
+            Btn { id: b3; width: parent.width; text: "Hide this row"; KeyNavigation.up: b2; KeyNavigation.down: b4; onClicked: editor.act("hide") }
+            Btn { id: b4; width: parent.width; text: "Show all rows, first order"; KeyNavigation.up: b3; onClicked: editor.act("all") }
+        }
+        Keys.onPressed: (e) => { if (Theme.isBack(e.key) || Theme.isMenu(e.key)) { editor.close(); e.accepted = true } }
     }
 }
